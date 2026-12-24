@@ -69,7 +69,7 @@ account_is_dedicated() {
     home=$(getent passwd "$NAME" | awk -F: '{print $6}')
     [[ "$uid" != 0 && "$(id -gn "$NAME")" == "$NAME" ]] || return 1
     [[ "$shell" == /sbin/nologin || "$shell" == /usr/sbin/nologin || "$shell" == /bin/false ]] || return 1
-    [[ ! -d "$home" ]] || return 1
+    [[ ! -d "$home" || "$home" == "$STATE_ROOT" ]] || return 1
     [[ "$gid" == "$(getent group "$NAME" | awk -F: '{print $3}')" ]] || return 1
     return 0
 }

@@ -130,9 +130,9 @@ say "Dependencies ready."
 # an unrelated account or user group.
 if ! getent passwd "$NAME" >/dev/null; then
     if getent group "$NAME" >/dev/null; then
-        useradd --system --gid "$NAME" --no-create-home --shell /sbin/nologin "$NAME"
+        useradd --system --gid "$NAME" --home-dir "$STATE_ROOT" --no-create-home --shell /sbin/nologin "$NAME"
     else
-        useradd --system --user-group --no-create-home --shell /sbin/nologin "$NAME"
+        useradd --system --user-group --home-dir "$STATE_ROOT" --no-create-home --shell /sbin/nologin "$NAME"
     fi
     say "Created service account: $NAME"
 else
@@ -152,6 +152,13 @@ safe_directory() {
 }
 safe_directory "$CONFIG_DIR" root "$NAME" 0750
 safe_directory "$STATE_ROOT" root "$NAME" 0750
+# Cron changes to the account home before it runs the job. The default
+# /home path does not exist for this no-home service account.
+account_home=$(getent passwd "$NAME" | awk -F: '{print $6}')
+if [[ ! -d "$account_home" ]]; then
+    usermod -d "$STATE_ROOT" "$NAME"
+    say "Set $NAME home to $STATE_ROOT so cron can start the monitor."
+fi
 safe_directory "$STATE_DIR" "$NAME" "$NAME" 0700
 [[ -d "$BIN_DIR" && -d "$CRON_DIR" ]] || die "Expected system executable and cron directories not found."
 

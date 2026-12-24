@@ -61,6 +61,7 @@ usage() {
     echo "Usage: $0 [--list | --check-only | --test-bark | --quiet | --verbose | --help]"
     echo "Without options, discover and monitor every enabled site."
     echo "Interactive runs show discovery warnings. Cron should use --quiet."
+    echo "View logs: sudo journalctl -t localwebmonitor -f"
 }
 
 # Run as the dedicated service account when it exists. Root drops privileges.
@@ -316,6 +317,30 @@ is_placeholder_url() {
        "$1" == "https://YOUR-HOST/health/" || "$1" == "http://YOUR-HOST/health/" ]]
 }
 
+# Site name is the host from the URL in localwebmonitor.url.
+# Example: https://3.209.75.205/av/health/ → 3.209.75.205
+site_name_from_url() {
+    local url="$1" host
+    host="${url#*://}"
+    host="${host%%/*}"
+    host="${host%%:*}"
+    printf '%s' "$host"
+}
+
+one_line_text() {
+    python3 - "$1" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+if not path.is_file():
+    raise SystemExit(0)
+raw = path.read_bytes()[:4096]
+text = " ".join(raw.decode("utf-8", "replace").split())
+if len(text) > 200:
+    text = text[:197] + "..."
+print(text)
+PY
+}
+
 use_color=0
 if [[ -t 1 && -z "${NO_COLOR:-}" && "${TERM:-}" != dumb ]]; then
     use_color=1
@@ -337,7 +362,7 @@ print_status() {
 }
 
 probe() {
-    local url="$1" out="$2" code seconds rc
+    local url="$1" out="$2" code seconds rc body
     local metrics
     metrics=$(curl -q --silent --show-error --proto '=http,https' \
         --connect-timeout "$CONNECT_TIMEOUT" --max-time "$REQUEST_TIMEOUT" \
@@ -346,11 +371,20 @@ probe() {
     rc=$?
     read -r code seconds <<< "$metrics"
     duration=$(awk -v t="${seconds:-0}" 'BEGIN {printf "%.0f", t*1000}')
+    probe_code="${code:-000}"
+    body=$(one_line_text "$out")
+    if [[ -n "$body" ]]; then
+        probe_detail="$body"
+    else
+        probe_detail="$probe_code"
+    fi
     if (( rc != 0 )); then
         reason="curl error $rc (HTTP ${code:-000})"
+        notify_reason="The health check request failed."
         return 1
     elif [[ "$code" != 200 ]]; then
         reason="HTTP $code"
+        notify_reason="Page returned HTTP $code."
         return 1
     elif [[ -n "$EXPECTED_BODY" ]] && ! python3 - "$out" "$EXPECTED_BODY" <<'PY'
 import pathlib, sys
@@ -358,9 +392,11 @@ sys.exit(0 if pathlib.Path(sys.argv[1]).read_bytes().rstrip(b"\r\n")==sys.argv[2
 PY
     then
         reason="HTTP 200 but response body did not match"
+        notify_reason="Page responded but did not return \"OK\"."
         return 1
     fi
     reason="HTTP 200, healthy"
+    notify_reason="Page returned OK."
 }
 
 survey_one_site() {
@@ -417,7 +453,11 @@ survey_one_site() {
                     print_status good 'Status: health/ exists, localwebmonitor.url exists, valid URL, check returned OK'
                 else
                     print_status bad 'Status: health/ exists, localwebmonitor.url exists, valid URL, check did not return OK'
-                    printf '%sProblem: %s\n' "$survey_pad" "$reason"
+                    if [[ "$reason" == "HTTP 200 but response body did not match" ]]; then
+                        printf '%sProblem: The page responded but did not return "OK"\n' "$survey_pad"
+                    else
+                        printf '%sProblem: %s\n' "$survey_pad" "$reason"
+                    fi
                 fi
                 printf '%sURL: %s\n' "$survey_pad" "$(short_url "$url")"
                 printf '%s  Check site: curl -fsS --max-time %s --url %s\n' \
@@ -513,7 +553,7 @@ if [[ "$mode" == --list || "$mode" == --survey ]]; then
     exit 0
 fi
 
-declare -a urls=() hosts=() manifests=() ids=()
+declare -a urls=() hosts=() names=() manifests=() ids=()
 declare -A seen=()
 discovery_error=0
 
@@ -619,6 +659,7 @@ for root in "${SEARCH_PATHS[@]}"; do
         seen[$id]=1
         urls+=("$url")
         hosts+=("$host")
+        names+=("$(site_name_from_url "$url")")
         manifests+=("$manifest")
         ids+=("$id")
     done < "$tmp/discovery"
@@ -646,7 +687,9 @@ check_site() {
     # This runs in a background subshell; the parent owns the temp directory.
     trap - EXIT
     local i="$1" url="${urls[$1]}" host="${hosts[$1]}" id="${ids[$1]}"
+    local name="${names[$1]}"
     local reason="" duration=0 healthy=0
+    local notify_reason="" probe_code="" probe_detail=""
     if probe "$url" "$tmp/body-$id"; then healthy=1; fi
 
     if [[ "$mode" == --check-only ]]; then
@@ -680,7 +723,7 @@ check_site() {
         if (( down )); then
             minutes=$(( (now - first_failure) / 60 ))
             if (( minutes < 0 )); then minutes=0; fi
-            if notify "$host: RECOVERED" "Healthy again after approximately $minutes min. $reason. $url" "$url"; then
+            if notify "$name RECOVERED" "$(printf 'Healthy again after approximately %s min.\n%s' "$minutes" "$probe_detail")" "$url"; then
                 down=0; first_failure=0; last_alert=0
             else
                 # Retain pending recovery and retry at the next healthy check.
@@ -696,13 +739,13 @@ check_site() {
         if (( failures >= FAILURE_THRESHOLD || down )); then
             down=1
             if (( last_alert == 0 )); then
-                if notify "$host: DOWN" "$reason. $url" "$url"; then
+                if notify "$name DOWN" "$(printf '%s\n%s' "$notify_reason" "$probe_detail")" "$url"; then
                     last_alert=$(date +%s)
                 fi
             elif (( now - last_alert >= REMINDER_SECONDS || now < last_alert )); then
                 minutes=$(( (now - first_failure) / 60 ))
                 if (( minutes < 0 )); then minutes=0; fi
-                if notify "$host: STILL DOWN" "Down approximately $minutes min. $reason. $url" "$url"; then
+                if notify "$name STILL DOWN" "$(printf 'Down approximately %s min.\n%s' "$minutes" "$probe_detail")" "$url"; then
                     last_alert=$(date +%s)
                 fi
             fi
