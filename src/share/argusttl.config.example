@@ -12,10 +12,9 @@
     ],
 
         "_comment_name": [
-            "Site name used in alert titles.",
-            "Default is the host of the first URL."
+            "Site name used in notification titles."
         ],
-    "name": "ClubSG",
+    "name": "Example Site",
 
         "_comment_hostname": [
             "Server name shown in notifications for this site.",
@@ -28,7 +27,7 @@
             "Every notifier receives this value as metadata.",
             "Default is the site name."
         ],
-    "site_group": "ClubSG",
+    "site_group": "ExampleSite",
 
         "_comment_notifiers": [
             "Optional. Same structure as /etc notifiers.",

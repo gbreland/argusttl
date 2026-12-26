@@ -29,6 +29,8 @@ LOCK_FILE="/run/lock/argusttl.lock"
 rotate_key=0
 test_bark=0
 force_test_bark=0
+have_bark=0
+have_email=0
 bin_tmp=""
 cron_tmp=""
 have_flock=1
@@ -38,8 +40,8 @@ usage() {
 Usage: sudo bash ./install.sh [--rotate-key] [--test-bark]
 
 Install or update ArgusTTL and its once-per-minute cron job.
-The first installation prompts for Bark device keys until a blank line.
-It then asks for optional email settings.
+The first installation prompts for optional Bark device keys and email
+recipients. A blank line skips that notifier.
 
   --rotate-key  Replace DefaultGroup Bark keys and ask to test.
   --test-bark   Send a Bark test notification during installation.
@@ -49,6 +51,34 @@ HELP
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
+header() {
+    printf '\n-----------------------\n%s\n-----------------------\n' "$1"
+}
+trim() {
+    local s="$1"
+    s="${s#"${s%%[![:space:]]*}"}"
+    s="${s%"${s##*[![:space:]]}"}"
+    printf '%s' "$s"
+}
+split_tokens() {
+    local line="$1" tok
+    line="${line//$'\t'/ }"
+    line="${line//,/ }"
+    # shellcheck disable=SC2086
+    for tok in $line; do
+        tok="$(trim "$tok")"
+        [[ -n "$tok" ]] && printf '%s\n' "$tok"
+    done
+}
+strip_bark_key() {
+    local key="$1"
+    if [[ "$key" == *://* ]]; then
+        key="${key#*://}"
+        key="${key#*/}"
+        key="${key%%[/?#]*}"
+    fi
+    printf '%s' "$key"
+}
 pause() {
     local prompt="$1"
     if [[ -t 0 ]]; then
@@ -78,21 +108,40 @@ done
 [[ -f "$ENGINE_SRC" ]] || die "Missing $ENGINE_SRC"
 bash -n "$SOURCE" || die "The monitor failed Bash syntax validation."
 
-say "Checking dependencies..."
+header "Checking dependencies..."
 missing=()
-for command in curl python3 logger runuser crond find awk hostname useradd getent install sha256sum date mktemp chown chmod mv rm env timeout systemctl; do
-    command -v "$command" >/dev/null 2>&1 || missing+=("$command")
+check_dep() {
+    local name="$1" label="${2:-$1}"
+    if command -v "$name" >/dev/null 2>&1; then
+        say "$label - Passed"
+        return 0
+    fi
+    say "$label - Failed"
+    return 1
+}
+pyver=""
+if command -v python3 >/dev/null 2>&1; then
+    pyver=$(python3 -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null || true)
+fi
+if [[ -n "$pyver" ]]; then
+    say "Python $pyver - Passed"
+else
+    say "Python 3 - Failed"
+    missing+=("python3")
+fi
+if ! check_dep flock; then
+    have_flock=0
+    printf '\033[31mWARN: The command "flock" is missing which might cause the cron to spawn multiple monitor processes. To fix this install flock and run the install.sh script again\033[0m\n'
+fi
+for cmd in curl logger runuser crond find awk hostname useradd getent install sha256sum timeout systemctl; do
+    check_dep "$cmd" || missing+=("$cmd")
 done
 if (( ${#missing[@]} > 0 )); then
     printf 'ERROR: Missing required commands: %s\n' "${missing[*]}" >&2
     exit 1
 fi
-if ! command -v flock >/dev/null 2>&1; then
-    have_flock=0
-    printf '\033[31mWARN: The command "flock" is missing which might cause the cron to spawn multiple monitor processes. To fix this install flock and run the install.sh script again\033[0m\n'
-fi
-say "Dependencies ready."
 
+header "System Setup"
 if ! getent passwd "$NAME" >/dev/null; then
     if getent group "$NAME" >/dev/null; then
         useradd --system --gid "$NAME" --home-dir "$STATE_ROOT" --no-create-home --shell /sbin/nologin "$NAME"
@@ -143,7 +192,8 @@ try:
 except json.JSONDecodeError as exc:
     print(f"WARN: Invalid config in {example_path}: invalid JSON at line {exc.lineno} column {exc.colno}: {exc.msg}", file=sys.stderr)
     raise SystemExit(1)
-if cfg_path.exists():
+existed = cfg_path.exists()
+if existed:
     try:
         current = json.loads(cfg_path.read_text())
     except json.JSONDecodeError as exc:
@@ -161,37 +211,58 @@ else:
 if not draft.get("health_hash"):
     draft["health_hash"] = secrets.token_hex(32)
 cfg_path.write_text(json.dumps(draft, indent=4) + "\n")
-print("config-written")
+if existed:
+    print(f"Updated {cfg_path}")
+else:
+    print(f"Wrote {cfg_path}")
 PY
 chown "root:$NAME" "$CONFIG_FILE"
 chmod 0640 "$CONFIG_FILE"
 
+blank_bark() {
+    python3 - "$CONFIG_FILE" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+data = json.loads(path.read_text())
+notifiers = data.get("notifiers") or []
+found = False
+for item in notifiers:
+    if isinstance(item, dict) and "bark" in item:
+        item["bark"] = {"doc_url": "https://github.com/gbreland/argusttl/blob/main/docs/bark.md"}
+        found = True
+        break
+if not found:
+    notifiers.insert(0, {"bark": {"doc_url": "https://github.com/gbreland/argusttl/blob/main/docs/bark.md"}})
+data["notifiers"] = notifiers
+path.write_text(json.dumps(data, indent=4) + "\n")
+PY
+}
+
 prompt_keys() {
-    local keys=() key
-    say "Bark Notification Setup"
-    say "-----------------------"
-    say "Paste Bark device keys one per line."
-    say "Enter a blank line after at least one key."
+    local keys=() line key
+    header "Bark Notification Setup"
+    say "Enter Bark keys separated by a space, tab or comma"
+    say "When done entering Bark keys, submit a blank line."
+    say ""
     while true; do
-        read -r -p "Bark device key (blank when done, at least one key required): " key
-        key="${key#"${key%%[![:space:]]*}"}"
-        key="${key%"${key##*[![:space:]]}"}"
-        if [[ -z "$key" ]]; then
-            if (( ${#keys[@]} == 0 )); then
-                say "Enter at least one Bark device key before a blank line."
-                continue
-            fi
+        read -r -p "Bark device key: " line
+        if [[ -z "$(trim "$line")" ]]; then
             break
         fi
-        if [[ "$key" == *://* ]]; then
-            key="${key#*://}"
-            key="${key#*/}"
-            key="${key%%[/?#]*}"
-        fi
-        [[ -n "$key" && "$key" != *[[:space:]]* ]] || { say "Enter a non-empty Bark device key."; continue; }
-        keys+=("$key")
-        unset key
+        while IFS= read -r key; do
+            key="$(strip_bark_key "$key")"
+            [[ -n "$key" ]] || continue
+            keys+=("$key")
+        done < <(split_tokens "$line")
+        unset key line
     done
+    if (( ${#keys[@]} == 0 )); then
+        blank_bark
+        say "No Bark keys so Bark notifier will not be active."
+        have_bark=0
+        return
+    fi
+    have_bark=1
     python3 - "$CONFIG_FILE" "${keys[@]}" <<'PY'
 import json, pathlib, sys
 path = pathlib.Path(sys.argv[1])
@@ -243,66 +314,23 @@ print("yes" if not keys else "no")
 PY
 )
 if (( rotate_key )) || [[ "$need_keys" == yes ]]; then
-    [[ -t 0 ]] || die "Bark keys are required. Rerun in an interactive terminal."
-    prompt_keys
-    test_bark=1
+    if [[ -t 0 ]]; then
+        prompt_keys
+        if (( have_bark )); then
+            test_bark=1
+        fi
+    else
+        blank_bark
+        have_bark=0
+    fi
 else
+    header "Bark Notification Setup"
     say "Existing Bark keys retained."
+    have_bark=1
 fi
 
-if [[ -t 0 ]]; then
-    read -r -p "Email recipients (comma-separated, blank to skip): " email_to
-    email_to="${email_to#"${email_to%%[![:space:]]*}"}"
-    email_to="${email_to%"${email_to##*[![:space:]]}"}"
-    if [[ -n "$email_to" ]]; then
-        read -r -p "From address: " email_from
-        email_from="${email_from:-argusttl@$(hostname)}"
-        read -r -p "Use SMTP instead of local mail? [y/N]: " use_smtp
-        smtp_host=""; smtp_port="587"; smtp_user=""; smtp_pass=""; smtp_tls="true"
-        case "$use_smtp" in
-            [yY]|[yY][eE][sS])
-                read -r -p "SMTP host: " smtp_host
-                read -r -p "SMTP port [587]: " smtp_port
-                smtp_port="${smtp_port:-587}"
-                read -r -p "SMTP user: " smtp_user
-                read -r -s -p "SMTP password: " smtp_pass
-                printf '\n'
-                read -r -p "Use TLS? [Y/n]: " tls_ans
-                case "${tls_ans:-Y}" in [nN]|[nN][oO]) smtp_tls="false" ;; esac
-                ;;
-        esac
-        python3 - "$CONFIG_FILE" "$email_to" "$email_from" "$smtp_host" "$smtp_port" "$smtp_user" "$smtp_pass" "$smtp_tls" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-to_raw, frm, host, port, user, password, tls = sys.argv[2:9]
-to_list = [p.strip() for p in to_raw.split(",") if p.strip()]
-data = json.loads(path.read_text())
-email = {
-    "doc_url": "https://github.com/gbreland/argusttl/blob/main/docs/email.md",
-    "to": to_list,
-    "from": frm,
-}
-if host:
-    email["smtp_host"] = host
-    email["smtp_port"] = int(port or 587)
-    email["smtp_user"] = user
-    email["smtp_password"] = password
-    email["smtp_tls"] = tls != "false"
-notifiers = data.get("notifiers") or []
-found = False
-for item in notifiers:
-    if isinstance(item, dict) and "email" in item:
-        item["email"] = email
-        found = True
-        break
-if not found:
-    notifiers.append({"email": email})
-data["notifiers"] = notifiers
-path.write_text(json.dumps(data, indent=4) + "\n")
-PY
-        unset smtp_pass email_to
-    else
-        python3 - "$CONFIG_FILE" <<'PY'
+blank_email() {
+    python3 - "$CONFIG_FILE" <<'PY'
 import json, pathlib, sys
 path = pathlib.Path(sys.argv[1])
 data = json.loads(path.read_text())
@@ -318,16 +346,71 @@ if not found:
 data["notifiers"] = notifiers
 path.write_text(json.dumps(data, indent=4) + "\n")
 PY
-        say "Email notifier left blank."
+}
+
+if [[ -t 0 ]]; then
+    header "Email Notification Setup"
+    say "Enter email addresses separated by a space, tab or comma"
+    say "When done entering emails, submit a blank line."
+    say ""
+    emails=()
+    while true; do
+        read -r -p "Email recipients: " email_line
+        if [[ -z "$(trim "$email_line")" ]]; then
+            break
+        fi
+        while IFS= read -r addr; do
+            [[ -n "$addr" ]] && emails+=("$addr")
+        done < <(split_tokens "$email_line")
+        unset email_line
+    done
+    if (( ${#emails[@]} == 0 )); then
+        blank_email
+        have_email=0
+        say "No recipients so Email notifier will not be active."
+    else
+        have_email=1
+        email_from="argusttl@$(hostname)"
+        python3 - "$CONFIG_FILE" "$email_from" "${emails[@]}" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+frm = sys.argv[2]
+to_list = sys.argv[3:]
+data = json.loads(path.read_text())
+email = {
+    "doc_url": "https://github.com/gbreland/argusttl/blob/main/docs/email.md",
+    "to": to_list,
+    "from": frm,
+}
+notifiers = data.get("notifiers") or []
+found = False
+for item in notifiers:
+    if isinstance(item, dict) and "email" in item:
+        item["email"] = email
+        found = True
+        break
+if not found:
+    notifiers.append({"email": email})
+data["notifiers"] = notifiers
+path.write_text(json.dumps(data, indent=4) + "\n")
+PY
+        unset emails
     fi
+fi
+
+if (( have_bark == 0 && have_email == 0 )); then
+    header "Incomplete Setup"
+    say "No notification methods were defined so ArgusTTL will not work."
+    say "You must manually configure ArgusTTL or run the installer again."
 fi
 
 install -o root -g root -m 0755 "$ENGINE_SRC" "$LIB_DIR/engine.py"
 install -o root -g root -m 0755 "$NOTIFIER_SRC/bark" "$LIB_DIR/notifiers/bark"
 install -o root -g root -m 0755 "$NOTIFIER_SRC/email" "$LIB_DIR/notifiers/email"
 install -o root -g root -m 0644 "$SHARE_DIR/argusttl.conf" "$TMPFILES"
+install -d -o root -g root -m 0755 /usr/local/share/argusttl
+install -o root -g root -m 0644 "$SHARE_DIR/argusttl.config.example" /usr/local/share/argusttl/argusttl.config.example
 if [[ -f "$PROJECT_DIR/icon.png" ]]; then
-    install -d -o root -g root -m 0755 /usr/local/share/argusttl
     install -o root -g root -m 0644 "$PROJECT_DIR/icon.png" /usr/local/share/argusttl/icon.png
 fi
 install -d -o root -g root -m 0755 /run/lock
@@ -339,7 +422,8 @@ command -v systemd-tmpfiles >/dev/null 2>&1 && systemd-tmpfiles --create "$TMPFI
 bin_tmp=$(mktemp "$BIN_DIR/.$NAME.XXXXXX")
 install -o root -g root -m 0755 "$SOURCE" "$bin_tmp"
 
-if (( test_bark )); then
+if (( test_bark )) && (( have_bark )); then
+    header "Test Bark Setup"
     if (( ! force_test_bark )); then
         [[ -t 0 ]] || die "A Bark test needs confirmation. Rerun with --test-bark or in an interactive terminal."
         while true; do
@@ -353,7 +437,7 @@ if (( test_bark )); then
         done
     fi
 fi
-if (( test_bark )); then
+if (( test_bark )) && (( have_bark )); then
     say "Sending a Bark test notification..."
     mv -fT -- "$bin_tmp" "$TARGET"
     bin_tmp=""
@@ -399,9 +483,8 @@ if [[ -e "$BIN_LINK" && ! -L "$BIN_LINK" ]]; then
 fi
 ln -sfn -- "$TARGET" "$BIN_LINK"
 
-say ""
-say "Installed $TARGET"
-say "Scheduled every minute: $CRON_FILE"
+header "Cron Setup"
+say "Scheduled ArgusTTL to run every 60 seconds: $CRON_FILE"
 say ""
 pause "Press any key to discover enabled websites: "
 say ""
@@ -411,12 +494,11 @@ fi
 say ""
 pause "Press any key to continue: "
 say ""
-say "Installation complete."
-say ""
-say "A site is monitored only when health/argusttl.config exists"
-say "and each URL returns only uppercase OK within its TTL."
+say "A site is monitored only when the file health/argusttl.config is found."
+say "The site is considered healthy when each check URL returns only uppercase OK within its allowed TTL limit."
 say ""
 say "Discover enabled websites: sudo $NAME --list"
+say "Create a site config:      $NAME --init /path/to/site"
 say "Check website health:      sudo $NAME --check-only"
 say "Test Bark:                 sudo $NAME --test-bark"
 say "Test all notifiers:        sudo $NAME --test-notify"

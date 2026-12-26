@@ -75,6 +75,7 @@ LOG_FILE = env_path("ARGUSTTL_LOG", "/var/log/argusttl/argusttl.log")
 NOTIFIERS_D = env_path("ARGUSTTL_NOTIFIERS_D", "/etc/argusttl/notifiers.d")
 LIB_DIR = env_path("ARGUSTTL_LIB", "/usr/local/lib/argusttl")
 USE_COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+USAGE = "Usage: argusttl [--list | --check-only | --test-bark | --test-notify | --init DIR | --hash VALUE | --quiet | --verbose | --help]"
 
 
 def report(msg: str) -> None:
@@ -486,6 +487,62 @@ def merge_site_notifiers(site: dict, cfg: dict) -> list[tuple[str, dict]]:
     return merged
 
 
+def site_example_path() -> Path | None:
+    env = os.environ.get("ARGUSTTL_SITE_EXAMPLE")
+    if env:
+        p = Path(env)
+        if p.is_file():
+            return p
+    here = Path(__file__).resolve()
+    for p in (
+        Path("/usr/local/share/argusttl/argusttl.config.example"),
+        Path("/usr/share/argusttl/argusttl.config.example"),
+        here.parent.parent / "share" / "argusttl.config.example",
+    ):
+        if p.is_file():
+            return p
+    return None
+
+
+def print_init_hint(site_dir: str, pad: str = "  ") -> None:
+    print(f"{pad}Create a commented config: argusttl --init {site_dir}")
+
+
+def init_site(site_dir: str) -> int:
+    root = Path(site_dir).expanduser()
+    try:
+        root = root.resolve(strict=True)
+    except OSError:
+        print(f"ERROR: Directory does not exist: {site_dir}", file=sys.stderr)
+        return 2
+    if not root.is_dir():
+        print(f"ERROR: Not a directory: {root}", file=sys.stderr)
+        return 2
+    example = site_example_path()
+    if example is None:
+        print("ERROR: Commented site config example is missing.", file=sys.stderr)
+        return 2
+    health = root / "health"
+    dest = health / SITE_FILE
+    if dest.exists():
+        print(f"ERROR: {dest} already exists", file=sys.stderr)
+        return 2
+    try:
+        health.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(example, dest)
+        os.chmod(dest, 0o644)
+        if os.geteuid() == 0:
+            st = root.stat()
+            os.chown(health, st.st_uid, st.st_gid)
+            os.chown(dest, st.st_uid, st.st_gid)
+    except OSError as exc:
+        print(f"ERROR: Cannot write {dest}: {exc}", file=sys.stderr)
+        return 2
+    print(f"Wrote commented config: {dest}")
+    print("Edit the URLs, then run: sudo argusttl --list")
+    return 0
+
+
 def append_hash(url: str, health_hash: str) -> str:
     if not health_hash:
         return url
@@ -493,6 +550,13 @@ def append_hash(url: str, health_hash: str) -> str:
     query = dict(parse_qsl(parts.query, keep_blank_values=True))
     query["hash"] = health_hash
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
+def strip_query(url: str) -> str:
+    if not url:
+        return url
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
 
 
 def url_id(url: str) -> str:
@@ -536,11 +600,38 @@ def save_state(path: str, state: dict) -> None:
         raise
 
 
+BODY_FENCE = "---------"
+BODY_PREVIEW_LIMIT = 2000
+
+
 def one_line(raw: bytes) -> str:
     text = " ".join(raw.decode("utf-8", "replace").split())
     if len(text) > 200:
         text = text[:197] + "..."
     return text
+
+
+def body_preview(raw: bytes) -> str:
+    text = raw.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    if len(text) > BODY_PREVIEW_LIMIT:
+        text = text[: BODY_PREVIEW_LIMIT - 3] + "..."
+    return text
+
+
+def body_block(raw: bytes) -> str:
+    text = body_preview(raw)
+    if not text.strip():
+        return "empty"
+    if text.lstrip().startswith("#!"):
+        return "a script"
+    return f"{BODY_FENCE}\n{text}\n{BODY_FENCE}"
+
+
+def print_problem(reason: str, pad: str = "  ") -> None:
+    lines = reason.splitlines() or [reason]
+    print(f"{pad}Problem: {lines[0]}")
+    for line in lines[1:]:
+        print(f"{pad}{line}")
 
 
 def probe(url: str, cfg: dict, ttl: int) -> dict:
@@ -555,12 +646,15 @@ def probe(url: str, cfg: dict, ttl: int) -> dict:
         "curl", "-q", "--silent", "--show-error", "--proto", "=http,https",
         "--connect-timeout", str(connect), "--max-time", str(max_ttl),
         "--max-filesize", "65536", "-H", "Cache-Control: no-cache",
-        "-o", out.name, "-w", "%{http_code} %{time_total}", "--url", url,
+        "-o", out.name, "-w", "%{http_code}\t%{time_total}\t%{redirect_url}", "--url", url,
     ]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True)
         metrics = proc.stdout.strip()
-        code_s, _, seconds_s = metrics.partition(" ")
+        metric_parts = metrics.split("\t", 2)
+        code_s = metric_parts[0] if metric_parts else ""
+        seconds_s = metric_parts[1] if len(metric_parts) > 1 else ""
+        redirect_url = metric_parts[2].strip() if len(metric_parts) > 2 else ""
         elapsed = time.time() - start
         try:
             curl_s = float(seconds_s) if seconds_s else elapsed
@@ -573,6 +667,7 @@ def probe(url: str, cfg: dict, ttl: int) -> dict:
             body = Path(out.name).read_bytes()
         except OSError:
             pass
+        block = body_block(body)
         detail = one_line(body) or http_code
         if proc.returncode != 0 and not seconds_s:
             elapsed_s = int(round(elapsed))
@@ -598,21 +693,36 @@ def probe(url: str, cfg: dict, ttl: int) -> dict:
                 "elapsed_s": elapsed_s,
             }
         if http_code != "200":
+            if len(http_code) == 3 and http_code.startswith("3") and http_code.isdigit() and redirect_url:
+                redirect_url = strip_query(redirect_url)
+                reason = f"HTTP {http_code} redirected to {redirect_url}"
+                notify = f"Page returned HTTP {http_code} and redirected to {redirect_url}."
+            else:
+                text = one_line(body)
+                lower = text.lower()
+                html = "<html" in lower or lower.startswith("<!doctype")
+                if not text or html:
+                    reason = f"HTTP {http_code}"
+                else:
+                    reason = f"HTTP {http_code}, body was {block}"
+                notify = f"Page returned HTTP {http_code}."
             return {
                 "ok": False,
-                "reason": f"HTTP {http_code}",
-                "notify_reason": f"Page returned HTTP {http_code}.",
+                "reason": reason,
+                "notify_reason": notify,
                 "detail": detail,
                 "code": http_code,
+                "redirect_url": redirect_url,
                 "elapsed_ms": elapsed_s * 1000,
                 "elapsed_s": elapsed_s,
             }
         if expected:
             if body.rstrip(b"\r\n") != expected.encode():
+                reason = f'HTTP 200, body was {block} (expected "{expected}")'
                 return {
                     "ok": False,
-                    "reason": "HTTP 200 but response body did not match",
-                    "notify_reason": 'Page responded but did not return "OK".',
+                    "reason": reason,
+                    "notify_reason": f'Page responded but did not return "{expected}".',
                     "detail": detail,
                     "code": http_code,
                     "elapsed_ms": elapsed_s * 1000,
@@ -840,7 +950,10 @@ def discover_sites(cfg: dict, show_warnings: bool) -> tuple[list[dict], int]:
             manifest = os.path.join(health, SITE_FILE)
             if not os.path.exists(manifest):
                 if show_warnings:
-                    report(f"WARN: Found health directory {health} but no {SITE_FILE} file. Create health/{SITE_FILE}.")
+                    report(
+                        f"WARN: Found health directory {health} but no {SITE_FILE} file. "
+                        f"Create a commented config: argusttl --init {os.path.dirname(health)}"
+                    )
                 continue
             data, err = read_json_file(manifest)
             if err:
@@ -1087,20 +1200,23 @@ def list_sites(cfg: dict) -> int:
         sites = search_path_sites(root, int(cfg["search_depth"]))
         for site_dir in sites:
             found = 1
-            print()
-            print(f"{pad}{'=' * 60}")
-            print(f"{pad}{site_dir}")
             health_dirs = [h for h in walk_health_dirs(site_dir, int(cfg["search_depth"]))]
             if not health_dirs:
+                print()
+                print(f"{pad}{'=' * 60}")
+                print(f"{pad}{site_dir}")
                 print_status("bad", "Status: no health/ directory, no argusttl.config file")
-                print(f"{pad}  Create health directory: mkdir -p {site_dir}/health")
-                print(f"{pad}  Create health/argusttl.config")
+                print_init_hint(site_dir, pad)
                 continue
             for health in health_dirs:
+                site_root = os.path.dirname(health)
+                print()
+                print(f"{pad}{'=' * 60}")
+                print(f"{pad}{site_root}")
                 manifest = os.path.join(health, SITE_FILE)
                 if not os.path.exists(manifest):
                     print_status("warn", "Status: health/ exists, argusttl.config missing")
-                    print(f"{pad}  Create health/argusttl.config")
+                    print_init_hint(site_root, pad)
                     continue
                 data, err = read_json_file(manifest)
                 if err:
@@ -1119,18 +1235,22 @@ def list_sites(cfg: dict) -> int:
                         print_status("warn", "WARN: ttl above 300 seconds requires a cron job change")
                     url = append_hash(item["url"], cfg.get("health_hash") or "")
                     result = probe(url, cfg, ttl)
-                    label = item.get("name") or item["url"]
-                    if result["ok"]:
-                        print_status("good", f"Status: {label} returned OK")
+                    url_name = str(item.get("name") or "").strip()
+                    if url_name:
+                        print(f"{pad}{url_name} URL: {item['url']}")
                     else:
-                        print_status("bad", f"Status: {label} check failed")
-                        if result["reason"].startswith("Site took "):
-                            print(f"{pad}Problem: {result['reason']}")
-                        elif result["reason"] == "HTTP 200 but response body did not match":
-                            print(f'{pad}Problem: The page responded but did not return "OK"')
-                        else:
-                            print(f"{pad}Problem: {result['reason']}")
-                    print(f"{pad}URL: {item['url']}")
+                        print(f"{pad}URL: {item['url']}")
+                    if result["ok"]:
+                        print_status("good", "Status: returned OK")
+                    elif result.get("redirect_url") and str(result.get("code") or "").startswith("3"):
+                        print_status("warn", f"WARN: HTTP {result['code']} redirected to {result['redirect_url']}")
+                        print(f"{pad}In {manifest} use:")
+                        print(f"{pad}{result['redirect_url']}")
+                        print(f"{pad}rather than")
+                        print(f"{pad}{item['url']}")
+                    else:
+                        print_status("bad", "Status: check failed")
+                        print_problem(result["reason"], pad)
     if not found:
         print()
         print("No site directories were found in the search path.")
@@ -1175,18 +1295,20 @@ def main(argv: list[str] | None = None) -> int:
     quiet = False
     verbose = False
     hash_value = None
+    init_dir = None
     i = 0
     while i < len(argv):
         arg = argv[i]
         if arg in ("--help", "-h"):
-            print("Usage: argusttl [--list | --check-only | --test-bark | --test-notify | --hash VALUE | --quiet | --verbose | --help]")
+            print(USAGE)
             print("Without options, discover and monitor every enabled site.")
+            print("--init DIR copies a commented health/argusttl.config into DIR.")
             print("Interactive runs show discovery warnings. Cron should use --quiet.")
             print("View logs: sudo journalctl -t argusttl -f")
             return 0
         if arg in ("--list", "--survey", "--check-only", "--test-bark", "--test-notify"):
             if mode:
-                print("Usage: argusttl [--list | --check-only | --test-bark | --test-notify | --hash VALUE | --quiet | --verbose | --help]", file=sys.stderr)
+                print(USAGE, file=sys.stderr)
                 return 2
             mode = arg
         elif arg == "--hash":
@@ -1196,17 +1318,29 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             hash_value = argv[i]
             mode = "--hash"
+        elif arg == "--init":
+            i += 1
+            if i >= len(argv):
+                print("ERROR: --init requires a site directory", file=sys.stderr)
+                return 2
+            if mode:
+                print(USAGE, file=sys.stderr)
+                return 2
+            init_dir = argv[i]
+            mode = "--init"
         elif arg == "--quiet":
             quiet = True
         elif arg == "--verbose":
             verbose = True
         else:
-            print("Usage: argusttl [--list | --check-only | --test-bark | --test-notify | --hash VALUE | --quiet | --verbose | --help]", file=sys.stderr)
+            print(USAGE, file=sys.stderr)
             return 2
         i += 1
     if quiet and verbose:
         print("ERROR: Use either --quiet or --verbose", file=sys.stderr)
         return 2
+    if mode == "--init":
+        return init_site(init_dir or "")
     cfg = load_global(CONFIG_FILE)
     if mode == "--hash":
         return check_hash(cfg, hash_value or "")
@@ -1219,7 +1353,7 @@ def main(argv: list[str] | None = None) -> int:
         return test_alert(cfg, bark_only=False)
     sites, disc_err = discover_sites(cfg, show_warnings)
     if not sites:
-        report("WARN: No enabled websites found. Create health/argusttl.config or run argusttl --list to debug.")
+        report("WARN: No enabled websites found. Create a commented config with argusttl --init /path/to/site or run argusttl --list to debug.")
         return 2 if disc_err else 0
     results = collect_results(sites, cfg)
     check_mode = "check-only" if mode == "--check-only" else "monitor"

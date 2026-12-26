@@ -36,8 +36,9 @@ report() {
 }
 
 usage() {
-    echo "Usage: argusttl [--list | --check-only | --test-bark | --test-notify | --hash VALUE | --quiet | --verbose | --help]"
+    echo "Usage: argusttl [--list | --check-only | --test-bark | --test-notify | --init DIR | --hash VALUE | --quiet | --verbose | --help]"
     echo "Without options, discover and monitor every enabled site."
+    echo "--init DIR copies a commented health/argusttl.config into DIR."
     echo "Interactive runs show discovery warnings. Cron should use --quiet."
     echo "View logs: sudo journalctl -t argusttl -f"
 }
@@ -51,10 +52,12 @@ need_engine() {
 
 is_help=0
 is_hash=0
+is_init=0
 for arg in "$@"; do
     case "$arg" in
         --help|-h) is_help=1 ;;
         --hash) is_hash=1 ;;
+        --init) is_init=1 ;;
     esac
 done
 
@@ -63,8 +66,8 @@ if (( is_help )); then
     exit 0
 fi
 
-# --help and --hash may run without sudo. Other modes drop to the service account.
-if (( ! is_hash )) && getent passwd "$SERVICE_USER" >/dev/null; then
+# --help, --hash, and --init may run without sudo. Other modes drop to the service account.
+if (( ! is_hash && ! is_init )) && getent passwd "$SERVICE_USER" >/dev/null; then
     if [[ "$(id -un)" != "$SERVICE_USER" ]]; then
         if (( EUID == 0 )); then
             command -v runuser >/dev/null 2>&1 || {
@@ -94,7 +97,7 @@ mode=""
 quiet=0
 for arg in "$@"; do
     case "$arg" in
-        --list|--survey|--check-only|--test-bark|--test-notify|--hash) mode="$arg" ;;
+        --list|--survey|--check-only|--test-bark|--test-notify|--hash|--init) mode="$arg" ;;
         --quiet) quiet=1 ;;
     esac
 done
