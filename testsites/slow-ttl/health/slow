@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-sleep 12
-printf 'OK\n'

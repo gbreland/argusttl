@@ -70,13 +70,13 @@
     "Each item holds one notifier.",
     "A notifier with only doc_url is blank and disabled.",
     "After install, only the notifiers the user set up contain full settings.",
-    "One alert runs every enabled notifier.",
+    "One notification runs every enabled notifier.",
     "Built-in names: bark, email, program.",
     "If email smtp_host is empty, send with the local mail command.",
     "A custom notifier is an executable file in /etc/argusttl/notifiers.d/.",
     "The file name is the notifier name.",
     "The program notifier runs each absolute path in paths.",
-    "Each program path receives the same alert JSON on stdin."
+    "Each program path receives the same notification JSON on stdin."
   ],
   "notifiers": [
     {

@@ -1,6 +1,6 @@
 # ArgusTTL test sites
 
-Serve fixtures: `bash scripts/serve-testsites.sh` (port 8765).
+Apache serves fixtures at `http://127.0.0.1/argusttl/testsites/`.
 
 Install a site global config: `sudo bash scripts/use-test-config.sh <site-name>`
 
@@ -9,9 +9,9 @@ Then: `sudo argusttl --list` and `sudo argusttl --check-only`
 | Site | Expected `--list` | Own global config |
 | --- | --- | --- |
 | ok-basic | OK | no |
-| fail-body | Problem: The page responded but did not return "OK" | no |
+| fail-body | HTTP 200, body fenced between --------- (expected "OK") | no |
 | fail-404 | HTTP 404 | no |
-| fail-302 | HTTP 302 | no |
+| fail-302 | WARN HTTP 302 redirected | no |
 | slow-ttl | Site took N seconds to respond instead of the expected 10 seconds | no |
 | multi-url | first OK, second fail, third OK | no |
 | farm-all-ok | six OK URLs | no |
@@ -35,5 +35,5 @@ Then: `sudo argusttl --list` and `sudo argusttl --check-only`
 | bark-email-program | bark, email, program | yes |
 | favicon-fallback | favicon.ico present | no |
 | omit-notifiers | no notifiers key, use global | no |
-| hostname-override | title starts with ClubSG-web | no |
+| hostname-override | title starts with ExampleSite-web | no |
 | search-root-health | search path is the site root | yes |
