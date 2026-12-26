@@ -56,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
         if rest == ["health", "hash"]:
             value = (qs.get("hash") or [""])[0]
             env = os.environ.copy()
-            cmd = ["python3", str(ROOT.parent / "local-web-monitor/lib/engine.py"), "--hash", value]
+            cmd = ["python3", str(ROOT.parent / "src/lib/engine.py"), "--hash", value]
             rc = subprocess.run(cmd, env=env).returncode
             if rc == 0:
                 send(self, 200, b"OK\n", {"Content-Type": "text/plain"})

@@ -1,6 +1,6 @@
 # Installation
 
-Source install from `local-web-monitor/`:
+Source install from the repo root:
 
 ```
 sudo bash ./install.sh

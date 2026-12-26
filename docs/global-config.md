@@ -14,4 +14,4 @@ A notifier with only `doc_url` is blank and disabled. `program.paths` holds abso
 
 Invalid JSON logs `WARN: Invalid config in /etc/argusttl/config.json: <reason>` and exits 2. The reason includes the JSON line and column when the parser reports them.
 
-See `local-web-monitor/share/config.json.example`.
+See `src/share/config.json.example`.

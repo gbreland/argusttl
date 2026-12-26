@@ -9,7 +9,6 @@ A site is monitored only after it has `health/argusttl.config`. Each URL must re
 ## Quick install
 
 ```
-cd local-web-monitor
 sudo bash ./install.sh
 ```
 

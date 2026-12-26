@@ -13,14 +13,14 @@ md5sums=()
 
 package() {
   local root="${ARGUSTTL_SRC:-$srcdir/../..}"
-  install -Dm0755 "$root/local-web-monitor/argusttl.sh" "$pkgdir/usr/sbin/argusttl"
-  install -Dm0755 "$root/local-web-monitor/lib/engine.py" "$pkgdir/usr/lib/argusttl/engine.py"
-  install -Dm0755 "$root/local-web-monitor/notifiers/bark" "$pkgdir/usr/lib/argusttl/notifiers/bark"
-  install -Dm0755 "$root/local-web-monitor/notifiers/email" "$pkgdir/usr/lib/argusttl/notifiers/email"
+  install -Dm0755 "$root/src/argusttl.sh" "$pkgdir/usr/sbin/argusttl"
+  install -Dm0755 "$root/src/lib/engine.py" "$pkgdir/usr/lib/argusttl/engine.py"
+  install -Dm0755 "$root/src/notifiers/bark" "$pkgdir/usr/lib/argusttl/notifiers/bark"
+  install -Dm0755 "$root/src/notifiers/email" "$pkgdir/usr/lib/argusttl/notifiers/email"
   install -Dm0644 "$root/icon.png" "$pkgdir/usr/share/argusttl/icon.png"
-  install -Dm0644 "$root/local-web-monitor/share/config.json.example" "$pkgdir/usr/share/argusttl/config.json.example"
-  install -Dm0644 "$root/local-web-monitor/share/argusttl.config.example" "$pkgdir/usr/share/argusttl/argusttl.config.example"
-  install -Dm0644 "$root/local-web-monitor/share/argusttl.conf" "$pkgdir/usr/lib/tmpfiles.d/argusttl.conf"
+  install -Dm0644 "$root/src/share/config.json.example" "$pkgdir/usr/share/argusttl/config.json.example"
+  install -Dm0644 "$root/src/share/argusttl.config.example" "$pkgdir/usr/share/argusttl/argusttl.config.example"
+  install -Dm0644 "$root/src/share/argusttl.conf" "$pkgdir/usr/lib/tmpfiles.d/argusttl.conf"
   mkdir -p "$pkgdir/usr/bin" "$pkgdir/etc/cron.d"
   ln -s /usr/sbin/argusttl "$pkgdir/usr/bin/argusttl"
   cat > "$pkgdir/etc/cron.d/argusttl" <<'CRON'

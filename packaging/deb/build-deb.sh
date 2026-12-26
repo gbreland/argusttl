@@ -12,14 +12,14 @@ mkdir -p "$PKG/DEBIAN" \
     "$PKG/usr/lib/tmpfiles.d" \
     "$PKG/etc/cron.d"
 
-install -m 0755 "$ROOT/local-web-monitor/argusttl.sh" "$PKG/usr/sbin/argusttl"
-install -m 0755 "$ROOT/local-web-monitor/lib/engine.py" "$PKG/usr/lib/argusttl/engine.py"
-install -m 0755 "$ROOT/local-web-monitor/notifiers/bark" "$PKG/usr/lib/argusttl/notifiers/bark"
-install -m 0755 "$ROOT/local-web-monitor/notifiers/email" "$PKG/usr/lib/argusttl/notifiers/email"
+install -m 0755 "$ROOT/src/argusttl.sh" "$PKG/usr/sbin/argusttl"
+install -m 0755 "$ROOT/src/lib/engine.py" "$PKG/usr/lib/argusttl/engine.py"
+install -m 0755 "$ROOT/src/notifiers/bark" "$PKG/usr/lib/argusttl/notifiers/bark"
+install -m 0755 "$ROOT/src/notifiers/email" "$PKG/usr/lib/argusttl/notifiers/email"
 install -m 0644 "$ROOT/icon.png" "$PKG/usr/share/argusttl/icon.png"
-install -m 0644 "$ROOT/local-web-monitor/share/config.json.example" "$PKG/usr/share/argusttl/config.json.example"
-install -m 0644 "$ROOT/local-web-monitor/share/argusttl.config.example" "$PKG/usr/share/argusttl/argusttl.config.example"
-install -m 0644 "$ROOT/local-web-monitor/share/argusttl.conf" "$PKG/usr/lib/tmpfiles.d/argusttl.conf"
+install -m 0644 "$ROOT/src/share/config.json.example" "$PKG/usr/share/argusttl/config.json.example"
+install -m 0644 "$ROOT/src/share/argusttl.config.example" "$PKG/usr/share/argusttl/argusttl.config.example"
+install -m 0644 "$ROOT/src/share/argusttl.conf" "$PKG/usr/lib/tmpfiles.d/argusttl.conf"
 ln -s /usr/sbin/argusttl "$PKG/usr/bin/argusttl"
 cat > "$PKG/etc/cron.d/argusttl" <<'CRON'
 SHELL=/bin/bash

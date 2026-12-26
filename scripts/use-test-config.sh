@@ -13,7 +13,7 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 SITE_DIR="$ROOT/testsites/$SITE"
 SITE_CFG="$SITE_DIR/health/argusttl.config"
 GLOBAL_SRC="$SITE_DIR/health/config.json"
-EXAMPLE="$ROOT/local-web-monitor/share/config.json.example"
+EXAMPLE="$ROOT/src/share/config.json.example"
 DEST="/etc/argusttl/config.json"
 TESTSITES="$ROOT/testsites"
 
@@ -92,7 +92,7 @@ chown root:argusttl "$DEST" 2>/dev/null || chown root:root "$DEST"
 chmod 0640 "$DEST"
 
 if [[ ! -e /etc/cron.d/argusttl ]]; then
-    echo "WARN: /etc/cron.d/argusttl is missing. Run sudo bash ./install.sh from local-web-monitor first."
+    echo "WARN: /etc/cron.d/argusttl is missing. Run sudo bash ./install.sh from the repo root first."
 fi
 if command -v systemctl >/dev/null 2>&1; then
     if ! systemctl is-active --quiet crond 2>/dev/null && ! systemctl is-active --quiet cron 2>/dev/null; then

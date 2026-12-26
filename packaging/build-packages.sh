@@ -9,14 +9,14 @@ missing=()
 if command -v rpmbuild >/dev/null 2>&1; then
     SRC=$(mktemp -d)
     trap 'rm -rf "$SRC"' EXIT
-    cp "$ROOT/local-web-monitor/argusttl.sh" "$SRC/argusttl.sh"
-    cp "$ROOT/local-web-monitor/lib/engine.py" "$SRC/engine.py"
-    cp "$ROOT/local-web-monitor/notifiers/bark" "$SRC/bark"
-    cp "$ROOT/local-web-monitor/notifiers/email" "$SRC/email"
+    cp "$ROOT/src/argusttl.sh" "$SRC/argusttl.sh"
+    cp "$ROOT/src/lib/engine.py" "$SRC/engine.py"
+    cp "$ROOT/src/notifiers/bark" "$SRC/bark"
+    cp "$ROOT/src/notifiers/email" "$SRC/email"
     cp "$ROOT/icon.png" "$SRC/icon.png"
-    cp "$ROOT/local-web-monitor/share/config.json.example" "$SRC/config.json.example"
-    cp "$ROOT/local-web-monitor/share/argusttl.config.example" "$SRC/argusttl.config.example"
-    cp "$ROOT/local-web-monitor/share/argusttl.conf" "$SRC/argusttl.conf"
+    cp "$ROOT/src/share/config.json.example" "$SRC/config.json.example"
+    cp "$ROOT/src/share/argusttl.config.example" "$SRC/argusttl.config.example"
+    cp "$ROOT/src/share/argusttl.conf" "$SRC/argusttl.conf"
     rpmbuild -bb "$ROOT/packaging/rpm/argusttl.spec" \
         --define "_sourcedir $SRC" \
         --define "_rpmdir $ROOT/dist" \
@@ -56,14 +56,14 @@ TAR="$ROOT/dist/argusttl-${VER}-linux.tar.gz"
 STAGE=$(mktemp -d)
 mkdir -p "$STAGE/usr/sbin" "$STAGE/usr/bin" "$STAGE/usr/lib/argusttl/notifiers" \
     "$STAGE/usr/share/argusttl" "$STAGE/usr/lib/tmpfiles.d" "$STAGE/etc/cron.d"
-install -m 0755 "$ROOT/local-web-monitor/argusttl.sh" "$STAGE/usr/sbin/argusttl"
-install -m 0755 "$ROOT/local-web-monitor/lib/engine.py" "$STAGE/usr/lib/argusttl/engine.py"
-install -m 0755 "$ROOT/local-web-monitor/notifiers/bark" "$STAGE/usr/lib/argusttl/notifiers/bark"
-install -m 0755 "$ROOT/local-web-monitor/notifiers/email" "$STAGE/usr/lib/argusttl/notifiers/email"
+install -m 0755 "$ROOT/src/argusttl.sh" "$STAGE/usr/sbin/argusttl"
+install -m 0755 "$ROOT/src/lib/engine.py" "$STAGE/usr/lib/argusttl/engine.py"
+install -m 0755 "$ROOT/src/notifiers/bark" "$STAGE/usr/lib/argusttl/notifiers/bark"
+install -m 0755 "$ROOT/src/notifiers/email" "$STAGE/usr/lib/argusttl/notifiers/email"
 install -m 0644 "$ROOT/icon.png" "$STAGE/usr/share/argusttl/icon.png"
-install -m 0644 "$ROOT/local-web-monitor/share/config.json.example" "$STAGE/usr/share/argusttl/config.json.example"
-install -m 0644 "$ROOT/local-web-monitor/share/argusttl.config.example" "$STAGE/usr/share/argusttl/argusttl.config.example"
-install -m 0644 "$ROOT/local-web-monitor/share/argusttl.conf" "$STAGE/usr/lib/tmpfiles.d/argusttl.conf"
+install -m 0644 "$ROOT/src/share/config.json.example" "$STAGE/usr/share/argusttl/config.json.example"
+install -m 0644 "$ROOT/src/share/argusttl.config.example" "$STAGE/usr/share/argusttl/argusttl.config.example"
+install -m 0644 "$ROOT/src/share/argusttl.conf" "$STAGE/usr/lib/tmpfiles.d/argusttl.conf"
 ln -s /usr/sbin/argusttl "$STAGE/usr/bin/argusttl"
 cat > "$STAGE/etc/cron.d/argusttl" <<'CRON'
 SHELL=/bin/bash

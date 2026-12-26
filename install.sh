@@ -8,10 +8,10 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin
 
 NAME="argusttl"
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-SOURCE="$PROJECT_DIR/argusttl.sh"
-ENGINE_SRC="$PROJECT_DIR/lib/engine.py"
-NOTIFIER_SRC="$PROJECT_DIR/notifiers"
-SHARE_DIR="$PROJECT_DIR/share"
+SOURCE="$PROJECT_DIR/src/argusttl.sh"
+ENGINE_SRC="$PROJECT_DIR/src/lib/engine.py"
+NOTIFIER_SRC="$PROJECT_DIR/src/notifiers"
+SHARE_DIR="$PROJECT_DIR/src/share"
 BIN_DIR="/usr/local/sbin"
 TARGET="$BIN_DIR/$NAME"
 LIB_DIR="/usr/local/lib/argusttl"
@@ -326,9 +326,9 @@ install -o root -g root -m 0755 "$ENGINE_SRC" "$LIB_DIR/engine.py"
 install -o root -g root -m 0755 "$NOTIFIER_SRC/bark" "$LIB_DIR/notifiers/bark"
 install -o root -g root -m 0755 "$NOTIFIER_SRC/email" "$LIB_DIR/notifiers/email"
 install -o root -g root -m 0644 "$SHARE_DIR/argusttl.conf" "$TMPFILES"
-if [[ -f "$PROJECT_DIR/../icon.png" ]]; then
+if [[ -f "$PROJECT_DIR/icon.png" ]]; then
     install -d -o root -g root -m 0755 /usr/local/share/argusttl
-    install -o root -g root -m 0644 "$PROJECT_DIR/../icon.png" /usr/local/share/argusttl/icon.png
+    install -o root -g root -m 0644 "$PROJECT_DIR/icon.png" /usr/local/share/argusttl/icon.png
 fi
 install -d -o root -g root -m 0755 /run/lock
 touch "$LOCK_FILE"
