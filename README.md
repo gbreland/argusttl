@@ -1,6 +1,6 @@
 # ArgusTTL
 
-ArgusTTL watches website health URLs and sends alerts when a check fails.
+ArgusTTL watches website health URLs and sends notifications when a check fails.
 
 Domain: [argusttl.com](https://argusttl.com)
 

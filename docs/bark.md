@@ -8,7 +8,7 @@ Site `bark` may set `device_groups` as names and may override level, volume, sou
 
 Device keys stay in `/etc`. Never log keys.
 
-Notification titles include the hostname: `web1 ClubSG DOWN`.
+Notification titles include the hostname: `web1 Example Site DOWN`.
 
 Badge modes: `disabled`, `unhealthy_sites`, `unhealthy_urls`, `max_severity`, `longest_outage_minutes`. Omit badge when the value is 0. Never send `badge=0`.
 

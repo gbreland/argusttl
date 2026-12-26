@@ -16,4 +16,10 @@ Site `bark.device_groups` is a list of `/etc` group names, for example `'Default
 
 Invalid site JSON logs `WARN: Invalid config in <path>: <reason>` and skips that site.
 
-See `src/share/argusttl.config.example`.
+Create a commented file in a site directory:
+
+```
+argusttl --init /var/www/html/research-ai
+```
+
+The example is `src/share/argusttl.config.example`. Keys that start with `_` are comments. The monitor ignores them.

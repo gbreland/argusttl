@@ -2,11 +2,7 @@
 
 Fixtures live in `testsites/`. See `testsites/README`.
 
-Serve them:
-
-```
-bash scripts/serve-testsites.sh
-```
+Apache serves them at `http://127.0.0.1/argusttl/testsites/`.
 
 Install a site global config:
 
