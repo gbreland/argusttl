@@ -1,33 +1,35 @@
 #!/usr/bin/env bash
-# Remove localwebmonitor installed by install.sh.
-# Supported: Amazon Linux 2023 and compatible systemd/dnf-based distributions.
+# Remove ArgusTTL installed by install.sh.
 # Run: sudo bash ./uninstall.sh
 set +x
 set -euo pipefail
 umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin
 
-NAME="localwebmonitor"
+NAME="argusttl"
 BIN_DIR="/usr/local/sbin"
 TARGET="$BIN_DIR/$NAME"
 BIN_LINK="/usr/local/bin/$NAME"
+LIB_DIR="/usr/local/lib/argusttl"
 CONFIG_DIR="/etc/$NAME"
-KEY_FILE="$CONFIG_DIR/bark-key"
 STATE_ROOT="/var/lib/$NAME"
 STATE_DIR="$STATE_ROOT/sites"
-LOCK_FILE="$STATE_DIR/monitor.lock"
+LOCK_FILE="/run/lock/argusttl.lock"
+LOG_DIR="/var/log/$NAME"
 CRON_DIR="/etc/cron.d"
 CRON_FILE="$CRON_DIR/$NAME"
+TMPFILES="/usr/lib/tmpfiles.d/argusttl.conf"
 assume_yes=0
 
 usage() {
     cat <<'HELP'
 Usage: sudo bash ./uninstall.sh [--yes]
 
-Remove the localwebmonitor cron job, program, Bark key, outage state,
-and dedicated service account.
+Remove the ArgusTTL cron job, program, built-in notifiers, configuration
+directory, outage state, logs, lock file, tmpfiles rule, and the dedicated
+service account.
 
-Website health/localwebmonitor.url files are left in place.
+Website health/argusttl.config files are left in place.
 System packages and crond are left in place.
 
   --yes     Do not prompt for confirmation.
@@ -78,20 +80,23 @@ say "This will remove:"
 say "  $CRON_FILE"
 say "  $TARGET"
 say "  $BIN_LINK"
+say "  $LIB_DIR"
 say "  $CONFIG_DIR"
 say "  $STATE_ROOT"
+say "  $LOG_DIR"
+say "  $LOCK_FILE"
+say "  $TMPFILES"
 say "  service account $NAME, if it is the dedicated monitor account"
 say ""
-say "Website health files, system packages, and crond will stay."
+say "Website health/argusttl.config files, system packages, and crond will stay."
 say ""
 
 if (( ! assume_yes )); then
     [[ -t 0 ]] || die "Rerun with --yes in a non-interactive shell."
-    read -r -p "Uninstall Local Web Monitor? [y/N]: " answer
+    read -r -p "Uninstall ArgusTTL? [y/N]: " answer
     [[ "$answer" == [yY] || "$answer" == [yY][eE][sS] ]] || die "Uninstall cancelled."
 fi
 
-# Stop new cron runs before removing files or the service account.
 if [[ -L "$CRON_FILE" ]]; then
     die "Refusing to remove unexpected symlink: $CRON_FILE"
 fi
@@ -101,7 +106,6 @@ if [[ -e "$CRON_FILE" ]]; then
     say "Removed $CRON_FILE"
 fi
 
-# Wait for a running check to finish, if the lock is present and usable.
 if [[ -f "$LOCK_FILE" && ! -L "$LOCK_FILE" ]] && command -v flock >/dev/null 2>&1; then
     if exec 9>>"$LOCK_FILE"; then
         if ! flock -w 30 9; then
@@ -125,9 +129,8 @@ elif [[ -e "$BIN_LINK" ]]; then
     say "WARNING: Left $BIN_LINK in place because it is not the monitor symlink."
 fi
 
-# Remove leftover atomic-install temp files from a failed or interrupted install.
 shopt -s nullglob
-for leftover in "$BIN_DIR/.$NAME."* "$CRON_DIR/.$NAME."* "$CONFIG_DIR/.bark-key."*; do
+for leftover in "$BIN_DIR/.$NAME."* "$CRON_DIR/.$NAME."*; do
     if [[ -L "$leftover" ]]; then
         die "Refusing to remove unexpected symlink: $leftover"
     fi
@@ -136,9 +139,7 @@ for leftover in "$BIN_DIR/.$NAME."* "$CRON_DIR/.$NAME."* "$CONFIG_DIR/.bark-key.
 done
 shopt -u nullglob
 
-if [[ -L "$KEY_FILE" || ( -e "$KEY_FILE" && ! -f "$KEY_FILE" ) ]]; then
-    die "Unexpected Bark key path: $KEY_FILE"
-fi
+remove_path "$LIB_DIR"
 if [[ -L "$CONFIG_DIR" || ( -e "$CONFIG_DIR" && ! -d "$CONFIG_DIR" ) ]]; then
     die "Unexpected config path: $CONFIG_DIR"
 fi
@@ -147,6 +148,16 @@ if [[ -L "$STATE_ROOT" || ( -e "$STATE_ROOT" && ! -d "$STATE_ROOT" ) ]]; then
 fi
 remove_path "$CONFIG_DIR"
 remove_path "$STATE_ROOT"
+remove_path "$LOG_DIR"
+if [[ -e "$LOCK_FILE" && ! -L "$LOCK_FILE" ]]; then
+    rm -f -- "$LOCK_FILE"
+    say "Removed $LOCK_FILE"
+fi
+if [[ -e "$TMPFILES" && ! -L "$TMPFILES" ]]; then
+    rm -f -- "$TMPFILES"
+    say "Removed $TMPFILES"
+fi
+rm -rf -- /usr/local/share/argusttl 2>/dev/null || true
 
 if getent passwd "$NAME" >/dev/null; then
     if account_is_dedicated; then
@@ -160,10 +171,6 @@ if getent passwd "$NAME" >/dev/null; then
     fi
 fi
 
-if [[ -e "$CRON_DIR/checkweb" ]]; then
-    say "WARNING: Found $CRON_DIR/checkweb. Remove that old job separately if needed."
-fi
-
 say ""
 say "Uninstall complete."
-say "Website files named health/localwebmonitor.url were not removed."
+say "Website files named health/argusttl.config were not removed."

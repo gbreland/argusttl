@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+hash="${1:-}"
+if [[ -z "$hash" ]]; then
+  qs="${QUERY_STRING:-}"
+  hash="${qs#*hash=}"
+  hash="${hash%%&*}"
+fi
+exec argusttl --hash "$hash"

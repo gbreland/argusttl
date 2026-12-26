@@ -1,0 +1,89 @@
+{
+    "_comment": [
+        "ArgusTTL site config.",
+        "The page for each url must return only uppercase OK.",
+        "A ttl above 300 seconds (5 minutes) requires a cron job change.",
+        "Default cron stops the monitor after 300 seconds.",
+        "Keys that start with _ are comments. The monitor ignores them.",
+        "If notifiers is omitted, use the enabled notifiers from /etc/argusttl/config.json.",
+        "If notifiers is present, it is the full set for this site. A missing type is not used.",
+        "Defined site notifier fields override the matching /etc fields.",
+        "Bark device keys, Bark url, and smtp_password stay only in /etc."
+    ],
+
+        "_comment_name": [
+            "Site name used in alert titles.",
+            "Default is the host of the first URL."
+        ],
+    "name": "ClubSG",
+
+        "_comment_hostname": [
+            "Server name shown in notifications for this site.",
+            "Empty uses the /etc hostname, then the system hostname command."
+        ],
+    "hostname": "",
+
+        "_comment_site_group": [
+            "Group name for this site.",
+            "Every notifier receives this value as metadata.",
+            "Default is the site name."
+        ],
+    "site_group": "ClubSG",
+
+        "_comment_notifiers": [
+            "Optional. Same structure as /etc notifiers.",
+            "Omit this key to use the enabled /etc notifiers.",
+            "If present, this list is the full set for this site.",
+            "A missing type is not used for this site.",
+            "Defined fields override the matching /etc notifier fields.",
+            "Site bark device_groups is a list of /etc group names.",
+            "Do not put device_keys, Bark url, or smtp_password here."
+        ],
+    "notifiers": [
+        {
+            "bark": {
+                "device_groups": ["DefaultGroup"],
+                "markdown": false,
+                "alert_level": "active",
+                "recovery_level": "passive",
+                "volume": null,
+                "sound": "",
+                "sound_url": "",
+                "site_icon": "",
+                "image": "",
+                "badge_mode": ""
+            }
+        }
+    ],
+
+        "_comment_ttl": [
+            "Expected response time for each URL, in seconds.",
+            "Default is 10 seconds.",
+            "A URL ttl overrides this value.",
+            "A slower response fails even if the body is OK."
+        ],
+    "ttl": 10,
+
+        "_comment_urls": [
+            "Health-check URLs for this site.",
+            "URLs should be in severity order with the most severe check last.",
+            "Each item needs url.",
+            "Optional item fields: name, ttl, alert_level, recovery_level, volume, sound, sound_url."
+        ],
+    "urls": [
+        {
+            "name": "Mail",
+            "url": "https://example.com/health/mail",
+            "ttl": 10
+        },
+        {
+            "name": "Database",
+            "url": "https://example.com/health/db",
+            "ttl": 10,
+            "alert_level": "critical",
+            "recovery_level": "timeSensitive",
+            "volume": 5,
+            "sound": "minuet"
+        }
+    ]
+}

@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""ArgusTTL email notifier. Alert JSON on stdin. Settings file in ARGUSTTL_SETTINGS_FILE."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import smtplib
+import subprocess
+import sys
+from email.message import EmailMessage
+
+SETTINGS = os.environ.get("ARGUSTTL_SETTINGS_FILE", "")
+
+
+def load_json(path: str) -> dict:
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def recipients(email: dict) -> list[str]:
+    to_val = email.get("to") or []
+    if isinstance(to_val, str):
+        to_val = [to_val]
+    return [str(x).strip() for x in to_val if str(x).strip()]
+
+
+def send_local(msg: EmailMessage, to_list: list[str]) -> int:
+    mail = shutil.which("mail")
+    sendmail = shutil.which("sendmail")
+    body = msg.get_body(preferencelist=("plain",))
+    text = body.get_content() if body else ""
+    if mail:
+        proc = subprocess.run(
+            [mail, "-s", msg["Subject"], *to_list],
+            input=text,
+            text=True,
+        )
+        return proc.returncode
+    if sendmail:
+        proc = subprocess.run([sendmail, "-t"], input=msg.as_string(), text=True)
+        return proc.returncode
+    print("ERROR: local mail is selected and neither mail nor sendmail exists", file=sys.stderr)
+    return 1
+
+
+def send_smtp(msg: EmailMessage, email: dict) -> int:
+    host = email.get("smtp_host") or ""
+    port = int(email.get("smtp_port") or 587)
+    user = email.get("smtp_user") or ""
+    password = email.get("smtp_password") or ""
+    use_tls = email.get("smtp_tls", True)
+    try:
+        if use_tls in (False, 0, "0", "false", "False"):
+            smtp = smtplib.SMTP(host, port, timeout=25)
+        else:
+            smtp = smtplib.SMTP(host, port, timeout=25)
+            smtp.starttls()
+        if user:
+            smtp.login(user, password)
+        smtp.send_message(msg)
+        smtp.quit()
+        return 0
+    except (OSError, smtplib.SMTPException):
+        return 1
+
+
+def main() -> int:
+    alert = json.load(sys.stdin)
+    settings = load_json(SETTINGS) if SETTINGS else {}
+    email = settings.get("email") or {}
+    to_list = recipients(email)
+    if not to_list:
+        return 1
+    title = alert.get("title") or ""
+    body = alert.get("body") or ""
+    url = alert.get("url") or ""
+    text = body
+    if url:
+        text = f"{body}\n\n{url}"
+    msg = EmailMessage()
+    msg["Subject"] = title
+    msg["From"] = email.get("from") or "argusttl@localhost"
+    msg["To"] = ", ".join(to_list)
+    msg.set_content(text)
+    if email.get("smtp_host"):
+        return send_smtp(msg, email)
+    return send_local(msg, to_list)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

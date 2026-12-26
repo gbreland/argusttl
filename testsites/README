@@ -1,0 +1,39 @@
+# ArgusTTL test sites
+
+Serve fixtures: `bash scripts/serve-testsites.sh` (port 8765).
+
+Install a site global config: `sudo bash scripts/use-test-config.sh <site-name>`
+
+Then: `sudo argusttl --list` and `sudo argusttl --check-only`
+
+| Site | Expected `--list` | Own global config |
+| --- | --- | --- |
+| ok-basic | OK | no |
+| fail-body | Problem: The page responded but did not return "OK" | no |
+| fail-404 | HTTP 404 | no |
+| fail-302 | HTTP 302 | no |
+| slow-ttl | Site took N seconds to respond instead of the expected 10 seconds | no |
+| multi-url | first OK, second fail, third OK | no |
+| farm-all-ok | six OK URLs | no |
+| placeholder-url | invalid placeholder URL | no |
+| invalid-json | WARN: Invalid config in | no |
+| invalid-global-json | use-test-config.sh prints WARN and does not copy | yes (invalid) |
+| invalid-site-schema | WARN: urls must be a non-empty array | no |
+| missing-config | health/ exists, argusttl.config missing | no |
+| markdown-on | failing URL, bark markdown true | no |
+| custom-names | NamedSite / Retail / Checkout | no |
+| unknown-device-group | WARN missing Bark group | no |
+| badge-disabled | badge_mode disabled | yes |
+| badge-max-severity | badge_mode max_severity | yes |
+| badge-longest-outage | badge_mode longest_outage_minutes | yes |
+| critical-db | alert_level critical volume 5 | no |
+| ttl-over-300 | WARN ttl above 300 | no |
+| hash-required | OK only when hash matches | no |
+| icon-image-sound | site icon/image/sound set | no |
+| email-only | only email notifier | yes |
+| custom-notifier | capture notifier | no |
+| bark-email-program | bark, email, program | yes |
+| favicon-fallback | favicon.ico present | no |
+| omit-notifiers | no notifiers key, use global | no |
+| hostname-override | title starts with ClubSG-web | no |
+| search-root-health | search path is the site root | yes |

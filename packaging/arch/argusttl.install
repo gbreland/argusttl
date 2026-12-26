@@ -1,0 +1,36 @@
+post_install() {
+  getent group argusttl >/dev/null || groupadd -r argusttl
+  getent passwd argusttl >/dev/null || useradd -r -g argusttl -d /var/lib/argusttl -s /usr/bin/nologin argusttl
+  mkdir -p /etc/argusttl/notifiers.d /var/lib/argusttl/sites /var/log/argusttl
+  chown root:argusttl /etc/argusttl /etc/argusttl/notifiers.d /var/lib/argusttl /var/log/argusttl
+  chmod 0750 /etc/argusttl /etc/argusttl/notifiers.d /var/lib/argusttl /var/log/argusttl
+  chown argusttl:argusttl /var/lib/argusttl/sites
+  chmod 0700 /var/lib/argusttl/sites
+  if [ ! -f /etc/argusttl/config.json ]; then
+    python3 - <<'PY'
+import json, pathlib, secrets
+src = pathlib.Path("/usr/share/argusttl/config.json.example")
+data = json.loads(src.read_text())
+data["health_hash"] = secrets.token_hex(32)
+path = pathlib.Path("/etc/argusttl/config.json")
+path.write_text(json.dumps(data, indent=4) + "\n")
+PY
+    chown root:argusttl /etc/argusttl/config.json
+    chmod 0640 /etc/argusttl/config.json
+  fi
+  touch /run/lock/argusttl.lock
+  chown root:argusttl /run/lock/argusttl.lock
+  chmod 0660 /run/lock/argusttl.lock
+  systemd-tmpfiles --create /usr/lib/tmpfiles.d/argusttl.conf >/dev/null 2>&1 || true
+  systemctl enable --now crond >/dev/null 2>&1 || true
+  echo "Edit /etc/argusttl/config.json and add Bark device keys to DefaultGroup."
+}
+
+post_remove() {
+  rm -f /etc/cron.d/argusttl
+  rm -rf /var/lib/argusttl /var/log/argusttl /run/lock/argusttl.lock
+}
+
+post_upgrade() {
+  post_install
+}

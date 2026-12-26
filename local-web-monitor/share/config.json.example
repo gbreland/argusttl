@@ -1,0 +1,137 @@
+{
+    "_comment": [
+        "ArgusTTL configuration.",
+        "Changes apply on the next cron run. No restart is required.",
+        "A ttl above 300 seconds (5 minutes) requires a cron job change.",
+        "Default cron stops the monitor after 300 seconds.",
+        "Keys that start with _ are comments. The monitor ignores them."
+    ],
+
+        "_comment_hostname": [
+            "Server name shown in notifications.",
+            "Empty uses the system hostname command.",
+            "A site hostname overrides this value."
+        ],
+    "hostname": "",
+
+        "_comment_search_paths": [
+            "Directories to search for health/argusttl.config.",
+            "Add another path string for each directory search path.",
+            "Example: '/var/www/html', '/var/www/devsite', '/var/www/prodsite'"
+        ],
+    "search_paths": [
+        "/var/www/html"
+    ],
+
+        "_comment_search_depth": [
+            "Directory levels before health/.",
+            "site/health = 1, site/source/health = 2.",
+            "A health/ directory in a search-path root is also included."
+        ],
+    "search_depth": 2,
+
+        "_comment_failure_threshold": [
+            "Consecutive failed checks before the first DOWN notification."
+        ],
+    "failure_threshold": 2,
+
+        "_comment_reminder_seconds": [
+            "Seconds between STILL DOWN reminders."
+        ],
+    "reminder_seconds": 3600,
+
+        "_comment_connect_timeout": [
+            "Seconds to wait for a health-check TCP connection."
+        ],
+    "connect_timeout": 5,
+
+        "_comment_max_ttl": [
+            "Actual maximum wait for one health HTTP response, in seconds.",
+            "Default is 60 seconds.",
+            "This is not the expected response time. url_ttl is the expected time.",
+            "The monitor waits up to max_ttl so a slow response can be measured.",
+            "If the response takes longer than the URL ttl, the check fails even when the body is OK.",
+            "Example: ttl 10 and a 43 second response fails with the elapsed-time message.",
+            "A max_ttl above 300 seconds needs a matching cron timeout change."
+        ],
+    "max_ttl": 60,
+
+        "_comment_url_ttl": [
+            "Expected response time for each URL, in seconds.",
+            "Default is 10 seconds.",
+            "A site or URL ttl overrides this value.",
+            "If the response is slower than ttl, the check fails.",
+            "max_ttl is the actual wait limit and should stay greater than ttl.",
+            "A ttl above 300 seconds (5 minutes) requires a cron job change."
+        ],
+    "url_ttl": 10,
+
+        "_comment_max_parallel": [
+            "Maximum number of health checks to run at the same time."
+        ],
+    "max_parallel": 8,
+
+        "_comment_expected_body": [
+            "Expected health response body.",
+            "Empty means check only the HTTP status."
+        ],
+    "expected_body": "OK",
+
+        "_comment_notifiers": [
+            "Each item holds one notifier.",
+            "A notifier with only doc_url is blank and disabled.",
+            "After install, only the notifiers the user set up contain full settings.",
+            "One alert runs every enabled notifier.",
+            "Built-in names: bark, email, program.",
+            "If email smtp_host is empty, send with the local mail command.",
+            "A custom notifier is an executable file in /etc/argusttl/notifiers.d/.",
+            "The file name is the notifier name.",
+            "The program notifier runs each absolute path in paths.",
+            "Each program path receives the same alert JSON on stdin."
+        ],
+    "notifiers": [
+        {
+            "bark": {
+                "doc_url": "https://github.com/gbreland/argusttl/blob/main/docs/bark.md",
+                "url": "https://api.day.app/push",
+                "alert_level": "active",
+                "recovery_level": "passive",
+                "volume": null,
+                "sound": "",
+                "sound_url": "",
+                "default_icon": "https://argusttl.com/icon.png",
+                "badge_mode": "unhealthy_urls",
+                "device_groups": [
+                    {
+                        "name": "DefaultGroup",
+                        "device_keys": [],
+                        "badge_mode": "unhealthy_urls"
+                    }
+                ]
+            }
+        },
+        {
+            "email": {
+                "doc_url": "https://github.com/gbreland/argusttl/blob/main/docs/email.md"
+            }
+        },
+        {
+            "custom": {
+                "doc_url": "https://github.com/gbreland/argusttl/blob/main/docs/custom-programs.md"
+            }
+        },
+        {
+            "program": {
+                "doc_url": "https://github.com/gbreland/argusttl/blob/main/docs/custom-programs.md"
+            }
+        }
+    ],
+
+        "_comment_health_hash": [
+            "Install creates this secret hash.",
+            "The monitor adds it as ?hash=... on every health URL.",
+            "A health script can test a request with: argusttl --hash \"$hash\"",
+            "The health script can decide to ignore a request without the secret hash to prevent unwanted execution of the health checker script."
+        ],
+    "health_hash": ""
+}
