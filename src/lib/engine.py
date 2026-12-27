@@ -370,6 +370,37 @@ def resolve_hostname(site: dict, cfg: dict) -> str:
         return "localhost"
 
 
+def format_ts(ts: int) -> str:
+    if not ts:
+        return "never"
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(ts)))
+
+
+def notify_times(state: dict, cfg: dict, now: int, ok: bool) -> tuple[str, str]:
+    last = int(state.get("last_alert") or 0)
+    down = bool(state.get("down"))
+    failures = int(state.get("failures") or 0)
+    threshold = int(cfg["failure_threshold"])
+    reminder = int(cfg["reminder_seconds"])
+    last_s = format_ts(last)
+    if down:
+        if ok:
+            return last_s, "next monitor run (RECOVERED)"
+        if last == 0:
+            return last_s, "next monitor run (DOWN)"
+        nxt = last + reminder
+        if nxt <= now or last > now:
+            return last_s, "next monitor run (STILL DOWN)"
+        return last_s, f"{format_ts(nxt)} (STILL DOWN)"
+    if ok:
+        return last_s, "none (healthy)"
+    remain = max(0, threshold - failures)
+    if remain <= 0:
+        return last_s, "next monitor run (DOWN)"
+    unit = "check" if remain == 1 else "checks"
+    return last_s, f"after {remain} more failed {unit}"
+
+
 def format_duration(minutes: int) -> str:
     if minutes < 0:
         minutes = 0
@@ -423,34 +454,6 @@ def walk_health_dirs(root: str, search_depth: int) -> list[str]:
 
     walk(root, 0)
     return found
-
-
-def search_path_sites(root: str, search_depth: int) -> list[str]:
-    root = os.path.abspath(root.rstrip("/"))
-    sites: list[str] = []
-    root_health = os.path.join(root, "health")
-    nested = False
-    if os.path.isdir(root_health) and not os.path.islink(root_health):
-        for health in walk_health_dirs(root, search_depth):
-            if health != root_health:
-                nested = True
-                break
-        if not nested:
-            return [root]
-        sites.append(root)
-    try:
-        children = sorted(
-            os.path.join(root, name)
-            for name in os.listdir(root)
-            if os.path.isdir(os.path.join(root, name)) and not os.path.islink(os.path.join(root, name))
-        )
-    except OSError:
-        return sites
-    for child in children:
-        if child == root_health:
-            continue
-        sites.append(child)
-    return sites
 
 
 def first_bark_group_name(cfg: dict) -> str:
@@ -1104,6 +1107,10 @@ def apply_states_and_alert(results: list[dict], cfg: dict, mode: str) -> int:
     down_like = []
     for result in prepared:
         state = result["state"]
+        if mode == "check-only":
+            result["counted"] = bool(state["down"]) and not result["ok"]
+            result["first_failure"] = state["first_failure"]
+            continue
         ok = result["ok"]
         counted = True
         if not ok:
@@ -1133,7 +1140,10 @@ def apply_states_and_alert(results: list[dict], cfg: dict, mode: str) -> int:
         selected = result["selected"]
         if mode == "check-only":
             status = "OK  " if result["ok"] else "FAIL"
+            last_s, next_s = notify_times(state, cfg, now, result["ok"])
             print(f"{status} {url} — {result['reason']} ({result['elapsed_ms']} ms)")
+            print(f"     Last notified: {last_s}")
+            print(f"     Next notify:   {next_s}")
             if not result["ok"]:
                 exit_code = max(exit_code, 1)
             continue
@@ -1205,84 +1215,74 @@ def list_sites(cfg: dict) -> int:
             print_status("bad", f"WARN: SEARCH_PATHS directory is not readable: {root}")
             exit_code = 1
             continue
-        sites = search_path_sites(root, int(cfg["search_depth"]))
-        for site_dir in sites:
+        health_dirs = walk_health_dirs(root, int(cfg["search_depth"]))
+        if health_dirs:
             found = 1
-            health_dirs = [h for h in walk_health_dirs(site_dir, int(cfg["search_depth"]))]
-            if not health_dirs:
-                scanned += 1
+        for health in health_dirs:
+            scanned += 1
+            site_root = os.path.dirname(health)
+            print()
+            print(f"{pad}{'=' * 60}")
+            print(f"{pad}{site_root}")
+            manifest = os.path.join(health, SITE_FILE)
+            if not os.path.exists(manifest):
                 invalid += 1
-                print()
-                print(f"{pad}{'=' * 60}")
-                print(f"{pad}{site_dir}")
-                print_status("bad", "Status: no health/ directory, no argusttl.config file")
-                print_init_hint(site_dir, pad)
+                warnings += 1
+                print_status("warn", "Status: health/ exists, argusttl.config missing")
+                print_init_hint(site_root, pad)
                 continue
-            for health in health_dirs:
-                scanned += 1
-                site_root = os.path.dirname(health)
-                print()
-                print(f"{pad}{'=' * 60}")
-                print(f"{pad}{site_root}")
-                manifest = os.path.join(health, SITE_FILE)
-                if not os.path.exists(manifest):
-                    invalid += 1
-                    warnings += 1
-                    print_status("warn", "Status: health/ exists, argusttl.config missing")
-                    print_init_hint(site_root, pad)
-                    continue
-                data, err = read_json_file(manifest)
-                if err:
-                    invalid += 1
-                    warnings += 1
-                    print_status("warn", f"WARN: Invalid config in {manifest}: {err}")
-                    continue
-                try:
-                    site = validate_site(data, manifest)
-                except ValueError as exc:
-                    invalid += 1
-                    warnings += 1
-                    print_status("warn", f"WARN: Invalid config in {manifest}: {exc}")
-                    continue
-                valid += 1
-                site_warned = False
-                all_ok = True
-                name = site.get("name") or host_from_url(site["urls"][0]["url"])
-                print(f"{pad}Site: {name}")
-                for item in site["urls"]:
-                    ttl = int(item.get("ttl") or site.get("ttl") or cfg["url_ttl"])
-                    if ttl > 300:
-                        site_warned = True
-                        print_status("warn", "WARN: ttl above 300 seconds requires a cron job change")
-                    url = append_hash(item["url"], cfg.get("health_hash") or "")
-                    result = probe(url, cfg, ttl)
-                    urls_n += 1
-                    url_name = str(item.get("name") or "").strip()
-                    if url_name:
-                        print(f"{pad}{url_name} URL: {item['url']}")
-                    else:
-                        print(f"{pad}URL: {item['url']}")
-                    if result["ok"]:
-                        urls_ok += 1
-                        print_status("good", "Status: returned OK")
-                    elif result.get("redirect_url") and str(result.get("code") or "").startswith("3"):
-                        all_ok = False
-                        site_warned = True
-                        print_status("warn", f"WARN: HTTP {result['code']} redirected to {result['redirect_url']}")
-                        print(f"{pad}In {manifest} use:")
-                        print(f"{pad}{result['redirect_url']}")
-                        print(f"{pad}rather than")
-                        print(f"{pad}{item['url']}")
-                    else:
-                        all_ok = False
-                        print_status("bad", "Status: check failed")
-                        print_problem(result["reason"], pad)
-                if all_ok:
-                    online += 1
+            data, err = read_json_file(manifest)
+            if err:
+                invalid += 1
+                warnings += 1
+                print_status("warn", f"WARN: Invalid config in {manifest}: {err}")
+                continue
+            try:
+                site = validate_site(data, manifest)
+            except ValueError as exc:
+                invalid += 1
+                warnings += 1
+                print_status("warn", f"WARN: Invalid config in {manifest}: {exc}")
+                continue
+            valid += 1
+            site_warned = False
+            all_ok = True
+            name = site.get("name") or host_from_url(site["urls"][0]["url"])
+            print(f"{pad}Site: {name}")
+            for item in site["urls"]:
+                ttl = int(item.get("ttl") or site.get("ttl") or cfg["url_ttl"])
+                if ttl > 300:
+                    site_warned = True
+                    print_status("warn", "WARN: ttl above 300 seconds requires a cron job change")
+                url = append_hash(item["url"], cfg.get("health_hash") or "")
+                result = probe(url, cfg, ttl)
+                urls_n += 1
+                url_name = str(item.get("name") or "").strip()
+                if url_name:
+                    print(f"{pad}{url_name} URL: {item['url']}")
                 else:
-                    offline += 1
-                if site_warned:
-                    warnings += 1
+                    print(f"{pad}URL: {item['url']}")
+                if result["ok"]:
+                    urls_ok += 1
+                    print_status("good", "Status: returned OK")
+                elif result.get("redirect_url") and str(result.get("code") or "").startswith("3"):
+                    all_ok = False
+                    site_warned = True
+                    print_status("warn", f"WARN: HTTP {result['code']} redirected to {result['redirect_url']}")
+                    print(f"{pad}In {manifest} use:")
+                    print(f"{pad}{result['redirect_url']}")
+                    print(f"{pad}rather than")
+                    print(f"{pad}{item['url']}")
+                else:
+                    all_ok = False
+                    print_status("bad", "Status: check failed")
+                    print_problem(result["reason"], pad)
+            if all_ok:
+                online += 1
+            else:
+                offline += 1
+            if site_warned:
+                warnings += 1
     if not found:
         print()
         print("No site directories were found in the search path.")

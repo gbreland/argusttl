@@ -1,6 +1,7 @@
 # ArgusTTL test sites
 
 Apache serves fixtures at `http://127.0.0.1/argusttl/testsites/`.
+`--list`, `--check-only`, and cron use the same `search_paths`. `use-test-config.sh` sets the search path to `testsites/`.
 
 Install a site global config: `sudo bash scripts/use-test-config.sh <site-name>`
 

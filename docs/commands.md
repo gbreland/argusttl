@@ -14,7 +14,9 @@ argusttl --help
 
 `--help` includes `View logs: sudo journalctl -t argusttl -f`.
 
-`--list` shows each site and URL. Invalid config shows `WARN: Invalid config in`. An HTTP 3xx response shows `WARN` and the redirected URL. A failed check shows the HTTP status, the slow-response time, or the body between `---------` lines. The end of `--list` prints a discovery summary: sites scanned, correctly configured, invalid or missing config, online, offline, warnings, URLs checked, and URLs that returned OK.
+`--list` uses the same `search_paths` and `search_depth` walk as cron and `--check-only`. It shows each site and URL. Invalid config shows `WARN: Invalid config in`. An HTTP 3xx response shows `WARN` and the redirected URL. A failed check shows the HTTP status, the slow-response time, or the body between `---------` lines. The end of `--list` prints a discovery summary: sites scanned, correctly configured, invalid or missing config, online, offline, warnings, URLs checked, and URLs that returned OK.
+
+`--check-only` probes the same sites as cron. For each URL it prints the last notification time and the next notification time from saved state. It does not send notifications and it does not write state.
 
 `--init DIR` copies the commented example into `DIR/health/argusttl.config`. It does not overwrite an existing file. It may run without sudo.
 
