@@ -1183,6 +1183,14 @@ def list_sites(cfg: dict) -> int:
     print(f"Search depth: {cfg['search_depth']}")
     found = 0
     exit_code = 0
+    scanned = 0
+    valid = 0
+    invalid = 0
+    online = 0
+    offline = 0
+    warnings = 0
+    urls_n = 0
+    urls_ok = 0
     for root in cfg["search_paths"]:
         root = str(root).rstrip("/")
         print()
@@ -1202,6 +1210,8 @@ def list_sites(cfg: dict) -> int:
             found = 1
             health_dirs = [h for h in walk_health_dirs(site_dir, int(cfg["search_depth"]))]
             if not health_dirs:
+                scanned += 1
+                invalid += 1
                 print()
                 print(f"{pad}{'=' * 60}")
                 print(f"{pad}{site_dir}")
@@ -1209,51 +1219,85 @@ def list_sites(cfg: dict) -> int:
                 print_init_hint(site_dir, pad)
                 continue
             for health in health_dirs:
+                scanned += 1
                 site_root = os.path.dirname(health)
                 print()
                 print(f"{pad}{'=' * 60}")
                 print(f"{pad}{site_root}")
                 manifest = os.path.join(health, SITE_FILE)
                 if not os.path.exists(manifest):
+                    invalid += 1
+                    warnings += 1
                     print_status("warn", "Status: health/ exists, argusttl.config missing")
                     print_init_hint(site_root, pad)
                     continue
                 data, err = read_json_file(manifest)
                 if err:
+                    invalid += 1
+                    warnings += 1
                     print_status("warn", f"WARN: Invalid config in {manifest}: {err}")
                     continue
                 try:
                     site = validate_site(data, manifest)
                 except ValueError as exc:
+                    invalid += 1
+                    warnings += 1
                     print_status("warn", f"WARN: Invalid config in {manifest}: {exc}")
                     continue
+                valid += 1
+                site_warned = False
+                all_ok = True
                 name = site.get("name") or host_from_url(site["urls"][0]["url"])
                 print(f"{pad}Site: {name}")
                 for item in site["urls"]:
                     ttl = int(item.get("ttl") or site.get("ttl") or cfg["url_ttl"])
                     if ttl > 300:
+                        site_warned = True
                         print_status("warn", "WARN: ttl above 300 seconds requires a cron job change")
                     url = append_hash(item["url"], cfg.get("health_hash") or "")
                     result = probe(url, cfg, ttl)
+                    urls_n += 1
                     url_name = str(item.get("name") or "").strip()
                     if url_name:
                         print(f"{pad}{url_name} URL: {item['url']}")
                     else:
                         print(f"{pad}URL: {item['url']}")
                     if result["ok"]:
+                        urls_ok += 1
                         print_status("good", "Status: returned OK")
                     elif result.get("redirect_url") and str(result.get("code") or "").startswith("3"):
+                        all_ok = False
+                        site_warned = True
                         print_status("warn", f"WARN: HTTP {result['code']} redirected to {result['redirect_url']}")
                         print(f"{pad}In {manifest} use:")
                         print(f"{pad}{result['redirect_url']}")
                         print(f"{pad}rather than")
                         print(f"{pad}{item['url']}")
                     else:
+                        all_ok = False
                         print_status("bad", "Status: check failed")
                         print_problem(result["reason"], pad)
+                if all_ok:
+                    online += 1
+                else:
+                    offline += 1
+                if site_warned:
+                    warnings += 1
     if not found:
         print()
         print("No site directories were found in the search path.")
+    print()
+    print("=" * 60)
+    print("Discovery summary")
+    print("=" * 60)
+    print(f"{pad}Sites scanned: {scanned}")
+    print(f"{pad}Correctly configured: {valid}")
+    print(f"{pad}Invalid or missing config: {invalid}")
+    print(f"{pad}Online: {online}")
+    print(f"{pad}Offline: {offline}")
+    print(f"{pad}Warnings: {warnings}")
+    print(f"{pad}URLs checked: {urls_n}")
+    print(f"{pad}URLs returned OK: {urls_ok}")
     return exit_code
 
 
