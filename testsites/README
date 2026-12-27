@@ -12,7 +12,7 @@ Then: `sudo argusttl --list` and `sudo argusttl --check-only`
 | fail-body | HTTP 200, body fenced between --------- (expected "OK") | no |
 | fail-404 | HTTP 404 | no |
 | fail-302 | WARN HTTP 302 redirected | no |
-| slow-ttl | Site took N seconds to respond instead of the expected 10 seconds | no |
+| slow-ttl | Site took N seconds to respond instead of the expected 1 second | no |
 | multi-url | first OK, second fail, third OK | no |
 | farm-all-ok | six OK URLs | no |
 | placeholder-url | invalid placeholder URL | no |
