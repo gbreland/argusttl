@@ -50,7 +50,7 @@ INT_KEYS = {
 }
 DEFAULTS = {
     "hostname": "",
-    "search_paths": ["/var/www/html"],
+    "search_paths": ["/var/www/html/"],
     "search_depth": 2,
     "failure_threshold": 2,
     "reminder_seconds": 3600,
@@ -75,7 +75,7 @@ LOG_FILE = env_path("ARGUSTTL_LOG", "/var/log/argusttl/argusttl.log")
 NOTIFIERS_D = env_path("ARGUSTTL_NOTIFIERS_D", "/etc/argusttl/notifiers.d")
 LIB_DIR = env_path("ARGUSTTL_LIB", "/usr/local/lib/argusttl")
 USE_COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
-USAGE = "Usage: argusttl [--list | --check-only | --test-bark | --test-notify | --init DIR | --hash VALUE | --quiet | --verbose | --help]"
+USAGE = "Usage: argusttl [--list | --check-only | --test-bark | --test-notify | --reset-state [NAME ...] | --init DIR | --hash VALUE | --quiet | --verbose | --help]"
 
 
 def report(msg: str) -> None:
@@ -162,6 +162,10 @@ def keys_beyond_doc(body: dict) -> bool:
     return any(not str(k).startswith("_") and k != "doc_url" for k in body)
 
 
+def is_unset(val: Any) -> bool:
+    return val is None or val == ""
+
+
 def deep_merge(base: dict, override: dict) -> dict:
     out = dict(base)
     for key, val in override.items():
@@ -171,6 +175,20 @@ def deep_merge(base: dict, override: dict) -> dict:
             out[key] = deep_merge(out[key], val)
         else:
             out[key] = val
+    return out
+
+
+def fill_unset_fields(base: dict, extra: dict) -> dict:
+    out = dict(base)
+    for key, val in extra.items():
+        if str(key).startswith("_"):
+            continue
+        cur = out.get(key)
+        if isinstance(cur, dict) and isinstance(val, dict):
+            out[key] = fill_unset_fields(cur, val)
+        elif key not in out or is_unset(cur):
+            if not is_unset(val):
+                out[key] = val
     return out
 
 
@@ -376,6 +394,69 @@ def format_ts(ts: int) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(ts)))
 
 
+def alert_clock() -> str:
+    return time.strftime("%m/%d/%Y %I:%M:%S %p")
+
+
+def stamp_body(body: str) -> str:
+    text = (body or "").strip("\n")
+    ts = alert_clock()
+    if not text:
+        return ts
+    return f"{ts}\n\n{text}"
+
+
+def failure_detail(result: dict) -> str:
+    reason = str(result.get("reason") or "").strip()
+    notify = str(result.get("notify_reason") or "").strip()
+    detail = str(result.get("detail") or "").strip()
+    if "seconds to respond" in reason:
+        return reason
+    if result.get("redirect_url"):
+        return notify or reason
+    code = str(result.get("code") or "")
+    if detail and detail != code and not detail.lower().startswith("<") and detail.lower() != "empty":
+        return detail
+    if code and code != "200":
+        return notify or reason or f"HTTP {code}"
+    return notify or reason or detail or "check failed"
+
+
+def md_code_block(text: str) -> str:
+    fence = "```"
+    while fence in text:
+        fence += "`"
+    return f"{fence}\n" + text.rstrip("\n") + f"\n{fence}"
+
+
+def digest_block(row: dict, markdown: bool = False) -> str:
+    result = row["result"]
+    label = {"down": "DOWN", "still_down": "STILL DOWN", "recovered": "RECOVERED"}.get(row["event"], row["event"].upper())
+    site_name = result["site"]["name"]
+    url_name = result["entry"]["item"].get("name") or ""
+    name = f"{site_name} / {url_name}" if url_name else site_name
+    if row["event"] == "recovered":
+        detail = (row.get("body") or "").split("\n", 1)[0].strip() or "Healthy again."
+        return f"{name} - {label}\n  | {detail}"
+    notify = str(result.get("notify_reason") or "").strip()
+    raw = str(result.get("body_text") or "")
+    if "did not return" in notify:
+        head = notify
+        if not head.endswith("Returned:"):
+            head = head.rstrip(".") + ". Returned:"
+        out = f"{name} - {label}\n  | {head}"
+        if raw.strip():
+            raw_out = raw.rstrip("\n")
+            if markdown:
+                out += "\n\n" + md_code_block(raw_out)
+            else:
+                out += "\n" + raw_out
+        return out
+    detail = failure_detail(result)
+    pipes = "\n".join(f"  | {line}" for line in (detail.splitlines() or [detail]))
+    return f"{name} - {label}\n{pipes}"
+
+
 def notify_times(state: dict, cfg: dict, now: int, ok: bool) -> tuple[str, str]:
     last = int(state.get("last_alert") or 0)
     down = bool(state.get("down"))
@@ -566,6 +647,27 @@ def url_id(url: str) -> str:
     return hashlib.sha256(url.encode()).hexdigest()
 
 
+def check_id(manifest: str, item: dict, index: int) -> str:
+    key = str(item.get("name") or "").strip() or f"#{index}"
+    return hashlib.sha256(f"{manifest}\0{key}".encode()).hexdigest()
+
+
+def resolve_state_id(manifest: str, item: dict, index: int) -> str:
+    cid = check_id(manifest, item, index)
+    new_path = os.path.join(STATE_DIR, cid + ".state")
+    if os.path.isfile(new_path):
+        return cid
+    uid = url_id(item.get("url") or "")
+    old_path = os.path.join(STATE_DIR, uid + ".state")
+    if os.path.isfile(old_path):
+        try:
+            os.rename(old_path, new_path)
+        except OSError:
+            return uid
+        return cid
+    return cid
+
+
 def load_state(path: str) -> dict:
     default = {"failures": 0, "first_failure": 0, "down": 0, "last_alert": 0}
     p = Path(path)
@@ -585,6 +687,49 @@ def load_state(path: str) -> dict:
     except (OSError, ValueError):
         report(f"ERROR: Invalid state file: {path}")
         return default
+
+
+def reset_state(cfg: dict, filters: list[str]) -> int:
+    root = Path(STATE_DIR)
+    if not root.is_dir():
+        print("Cleared last notification time for 0 URL(s).")
+        return 0
+    targets: set[Path] = set()
+    if filters:
+        sites, _err = discover_sites(cfg, show_warnings=False)
+        ids: set[str] = set()
+        for site in sites:
+            name = site["name"]
+            group = site["site_group"]
+            for entry in site["urls"]:
+                url = entry["item"]["url"]
+                if any(f == name or f == group or f == url or f in url for f in filters):
+                    ids.add(entry["id"])
+        if not ids:
+            print("No matching site for: " + ", ".join(filters))
+            return 1
+        for uid in ids:
+            path = root / f"{uid}.state"
+            if path.is_file() and not path.is_symlink():
+                targets.add(path)
+    else:
+        for path in root.glob("*.state"):
+            if path.is_file() and not path.is_symlink():
+                targets.add(path)
+    changed = 0
+    for path in sorted(targets):
+        state = load_state(str(path))
+        if state["last_alert"] == 0:
+            continue
+        state["last_alert"] = 0
+        try:
+            save_state(str(path), state)
+        except OSError:
+            report(f"ERROR: Cannot persist state for {path}")
+            return 2
+        changed += 1
+    print(f"Cleared last notification time for {changed} URL(s).")
+    return 0
 
 
 def save_state(path: str, state: dict) -> None:
@@ -671,6 +816,7 @@ def probe(url: str, cfg: dict, ttl: int) -> dict:
         except OSError:
             pass
         block = body_block(body)
+        body_text = body_preview(body)
         detail = one_line(body) or http_code
         if proc.returncode != 0 and not seconds_s:
             elapsed_s = int(round(elapsed))
@@ -681,6 +827,7 @@ def probe(url: str, cfg: dict, ttl: int) -> dict:
                 "reason": msg,
                 "notify_reason": msg,
                 "detail": detail,
+                "body_text": body_text,
                 "code": http_code,
                 "elapsed_ms": elapsed_s * 1000,
                 "elapsed_s": elapsed_s,
@@ -691,6 +838,7 @@ def probe(url: str, cfg: dict, ttl: int) -> dict:
                 "reason": f"curl error {proc.returncode} (HTTP {http_code})",
                 "notify_reason": "The health check request failed.",
                 "detail": detail,
+                "body_text": body_text,
                 "code": http_code,
                 "elapsed_ms": elapsed_s * 1000,
                 "elapsed_s": elapsed_s,
@@ -714,6 +862,7 @@ def probe(url: str, cfg: dict, ttl: int) -> dict:
                 "reason": reason,
                 "notify_reason": notify,
                 "detail": detail,
+                "body_text": body_text,
                 "code": http_code,
                 "redirect_url": redirect_url,
                 "elapsed_ms": elapsed_s * 1000,
@@ -725,8 +874,9 @@ def probe(url: str, cfg: dict, ttl: int) -> dict:
                 return {
                     "ok": False,
                     "reason": reason,
-                    "notify_reason": f'Page responded but did not return "{expected}".',
+                    "notify_reason": f'Page responded but did not return "{expected}". Returned:',
                     "detail": detail,
+                    "body_text": body_text,
                     "code": http_code,
                     "elapsed_ms": elapsed_s * 1000,
                     "elapsed_s": elapsed_s,
@@ -736,6 +886,7 @@ def probe(url: str, cfg: dict, ttl: int) -> dict:
             "reason": "HTTP 200, healthy",
             "notify_reason": "Page returned OK.",
             "detail": detail,
+            "body_text": body_text,
             "code": http_code,
             "elapsed_ms": elapsed_s * 1000,
             "elapsed_s": elapsed_s,
@@ -752,11 +903,11 @@ def probe(url: str, cfg: dict, ttl: int) -> dict:
 
 
 def pick(url_item: dict, site_bark: dict, global_bark: dict, field: str, default: Any = None) -> Any:
-    if field in url_item and url_item[field] not in ("", None):
+    if field in url_item and not is_unset(url_item[field]):
         return url_item[field]
-    if field in site_bark and site_bark[field] not in ("", None):
+    if field in site_bark and not is_unset(site_bark[field]):
         return site_bark[field]
-    if field in global_bark and global_bark[field] not in ("", None):
+    if field in global_bark and not is_unset(global_bark[field]):
         return global_bark[field]
     return default
 
@@ -883,7 +1034,8 @@ def run_notifier(path: str, alert: dict, settings: dict | None = None) -> int:
                 pass
 
 
-def dispatch_alert(alert: dict, selected: list[tuple[str, dict]], global_bark: dict) -> None:
+def dispatch_alert(alert: dict, selected: list[tuple[str, dict]], global_bark: dict) -> bool:
+    sent = False
     for name, body in selected:
         if name == "program":
             for prog in body.get("paths") or []:
@@ -895,6 +1047,8 @@ def dispatch_alert(alert: dict, selected: list[tuple[str, dict]], global_bark: d
                 rc = run_notifier(prog, alert)
                 if rc != 0:
                     report(f"ERROR: program notifier failed: {prog}")
+                else:
+                    sent = True
             continue
         if name == "bark":
             path = builtin_notifier_path("bark")
@@ -914,6 +1068,8 @@ def dispatch_alert(alert: dict, selected: list[tuple[str, dict]], global_bark: d
             rc = run_notifier(path, alert, settings)
             if rc != 0:
                 report(f"ERROR: bark notifier failed: {alert.get('title')}")
+            else:
+                sent = True
             continue
         if name == "email":
             if notifier_is_blank(body) or not is_enabled_notifier("email", body):
@@ -925,6 +1081,8 @@ def dispatch_alert(alert: dict, selected: list[tuple[str, dict]], global_bark: d
             rc = run_notifier(path, alert, {"email": body})
             if rc != 0:
                 report(f"ERROR: email notifier failed: {alert.get('title')}")
+            else:
+                sent = True
             continue
         path = custom_notifier_path(name) or builtin_notifier_path(name)
         if not path:
@@ -933,6 +1091,9 @@ def dispatch_alert(alert: dict, selected: list[tuple[str, dict]], global_bark: d
         rc = run_notifier(path, alert)
         if rc != 0:
             report(f"ERROR: notifier {name} failed")
+        else:
+            sent = True
+    return sent
 
 
 def discover_sites(cfg: dict, show_warnings: bool) -> tuple[list[dict], int]:
@@ -969,7 +1130,7 @@ def discover_sites(cfg: dict, show_warnings: bool) -> tuple[list[dict], int]:
                 continue
             urls = []
             for idx, item in enumerate(site["urls"], start=1):
-                uid = url_id(item["url"])
+                uid = resolve_state_id(manifest, item, idx)
                 if uid in seen:
                     continue
                 seen.add(uid)
@@ -1014,7 +1175,7 @@ def build_alert(event: str, title: str, body: str, url: str, site: dict, url_ite
     alert = {
         "event": event,
         "title": title,
-        "body": body,
+        "body": stamp_body(body),
         "markdown": truthy(markdown),
         "url": url,
         "site_name": site["name"],
@@ -1036,8 +1197,61 @@ def build_alert(event: str, title: str, body: str, url: str, site: dict, url_ite
 
 
 def event_title(hostname: str, site_name: str, event: str) -> str:
-    label = {"down": "DOWN", "still_down": "STILL DOWN", "recovered": "RECOVERED", "test": "TEST"}.get(event, event.upper())
+    label = {"down": "DOWN", "still_down": "STILL DOWN", "recovered": "RECOVERED", "test": "TEST", "updates": "UPDATES"}.get(event, event.upper())
     return f"{hostname} {site_name} {label}"
+
+
+def dispatch_grouped(pending: list[dict], cfg: dict, global_bark: dict, badge: int | None) -> set[str]:
+    sent_groups: set[str] = set()
+    groups: dict[str, list[dict]] = {}
+    for item in pending:
+        group = item["result"]["site"]["site_group"]
+        groups.setdefault(group, []).append(item)
+    for group, rows in groups.items():
+        first = rows[0]["result"]
+        selected_map: dict[str, dict] = {}
+        for row in rows:
+            for name, body in row["result"]["selected"]:
+                if name not in selected_map:
+                    selected_map[name] = dict(body)
+                else:
+                    selected_map[name] = fill_unset_fields(selected_map[name], body)
+        selected = list(selected_map.items())
+        md = False
+        for name, body in selected:
+            if name == "bark":
+                md = truthy(body.get("markdown"))
+                break
+        events = {row["event"] for row in rows}
+        if len(rows) == 1:
+            row = rows[0]
+            result = row["result"]
+            alert = build_alert(
+                row["event"], row["title"], digest_block(row, md), result["url"],
+                result["site"], result["entry"]["item"], cfg, selected, badge, row.get("duration") or "",
+            )
+            if dispatch_alert(alert, selected, global_bark):
+                sent_groups.add(group)
+            continue
+        if events == {"down"}:
+            event = "down"
+        elif events == {"still_down"}:
+            event = "still_down"
+        elif events == {"recovered"}:
+            event = "recovered"
+        else:
+            event = "updates"
+        hostname = first["site"]["hostname"]
+        title = event_title(hostname, group, event)
+        body = "\n\n".join(digest_block(row, md) for row in rows)
+        dummy_item = first["entry"]["item"]
+        alert = build_alert(event if event != "updates" else "down", title, body, "", first["site"], dummy_item, cfg, selected, badge)
+        alert["title"] = title
+        alert["group"] = group
+        alert["markdown"] = md
+        if dispatch_alert(alert, selected, global_bark):
+            sent_groups.add(group)
+    return sent_groups
 
 
 def collect_results(sites: list[dict], cfg: dict) -> list[dict]:
@@ -1130,6 +1344,7 @@ def apply_states_and_alert(results: list[dict], cfg: dict, mode: str) -> int:
 
     badge = compute_badge(badge_mode, prepared, now)
 
+    pending: list[dict] = []
     for result in prepared:
         site = result["site"]
         item = result["entry"]["item"]
@@ -1141,23 +1356,30 @@ def apply_states_and_alert(results: list[dict], cfg: dict, mode: str) -> int:
         if mode == "check-only":
             status = "OK  " if result["ok"] else "FAIL"
             last_s, next_s = notify_times(state, cfg, now, result["ok"])
-            print(f"{status} {url} — {result['reason']} ({result['elapsed_ms']} ms)")
-            print(f"     Last notified: {last_s}")
-            print(f"     Next notify:   {next_s}")
-            if not result["ok"]:
-                exit_code = max(exit_code, 1)
+            kind = "good" if result["ok"] else "bad"
+            if (
+                not result["ok"]
+                and result.get("redirect_url")
+                and str(result.get("code") or "").startswith("3")
+            ):
+                kind = "warn"
+            block = (
+                f"{status} {url} — {result['reason']} ({result['elapsed_ms']} ms)\n"
+                f"     Last notified: {last_s}\n"
+                f"     Next notify:   {next_s}"
+            )
+            for line in block.splitlines():
+                print_status(kind, line, pad="")
             continue
+        recovering = False
         if result["ok"]:
             if state["down"]:
+                recovering = True
                 minutes = max(0, (now - int(state["first_failure"] or now)) // 60)
                 duration = format_duration(minutes)
                 title = event_title(hostname, name, "recovered")
                 body = f"Healthy again after {duration}.\n{result['detail']}"
-                alert = build_alert("recovered", title, body, url, site, item, cfg, selected, badge, duration)
-                dispatch_alert(alert, selected, global_bark)
-                state["down"] = 0
-                state["first_failure"] = 0
-                state["last_alert"] = 0
+                pending.append({"event": "recovered", "result": result, "title": title, "body": body, "duration": duration})
             else:
                 state["first_failure"] = 0
                 state["last_alert"] = 0
@@ -1168,21 +1390,37 @@ def apply_states_and_alert(results: list[dict], cfg: dict, mode: str) -> int:
                 if state["last_alert"] == 0:
                     title = event_title(hostname, name, "down")
                     body = f"{result['notify_reason']}\n{result['detail']}"
-                    alert = build_alert("down", title, body, url, site, item, cfg, selected, badge)
-                    dispatch_alert(alert, selected, global_bark)
+                    pending.append({"event": "down", "result": result, "title": title, "body": body, "duration": ""})
                     state["last_alert"] = now
                 elif now - state["last_alert"] >= int(cfg["reminder_seconds"]) or now < state["last_alert"]:
                     minutes = max(0, (now - int(state["first_failure"] or now)) // 60)
                     duration = format_duration(minutes)
                     title = event_title(hostname, name, "still_down")
                     body = f"Down {duration}.\n{result['detail']}"
-                    alert = build_alert("still_down", title, body, url, site, item, cfg, selected, badge, duration)
-                    dispatch_alert(alert, selected, global_bark)
+                    pending.append({"event": "still_down", "result": result, "title": title, "body": body, "duration": duration})
                     state["last_alert"] = now
+        if not recovering:
+            try:
+                save_state(result["state_path"], state)
+            except OSError:
+                report(f"ERROR: Cannot persist state for {url}")
+                exit_code = max(exit_code, 2)
+    sent = dispatch_grouped(pending, cfg, global_bark, badge)
+    for item in pending:
+        if item["event"] != "recovered":
+            continue
+        result = item["result"]
+        group = result["site"]["site_group"]
+        if group not in sent:
+            continue
+        state = result["state"]
+        state["down"] = 0
+        state["first_failure"] = 0
+        state["last_alert"] = 0
         try:
             save_state(result["state_path"], state)
         except OSError:
-            report(f"ERROR: Cannot persist state for {url}")
+            report(f"ERROR: Cannot persist state for {result['url']}")
             exit_code = max(exit_code, 2)
     return exit_code
 
@@ -1340,6 +1578,7 @@ def main(argv: list[str] | None = None) -> int:
     verbose = False
     hash_value = None
     init_dir = None
+    reset_filters: list[str] = []
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -1347,14 +1586,17 @@ def main(argv: list[str] | None = None) -> int:
             print(USAGE)
             print("Without options, discover and monitor every enabled site.")
             print("--init DIR copies a commented health/argusttl.config into DIR.")
+            print("--reset-state clears last notification time so the next run can notify again.")
             print("Interactive runs show discovery warnings. Cron should use --quiet.")
             print("View logs: sudo journalctl -t argusttl -f")
             return 0
-        if arg in ("--list", "--survey", "--check-only", "--test-bark", "--test-notify"):
+        if arg in ("--list", "--survey", "--check-only", "--test-bark", "--test-notify", "--reset-state"):
             if mode:
                 print(USAGE, file=sys.stderr)
                 return 2
             mode = arg
+        elif mode == "--reset-state" and not arg.startswith("-"):
+            reset_filters.append(arg)
         elif arg == "--hash":
             i += 1
             if i >= len(argv):
@@ -1391,6 +1633,8 @@ def main(argv: list[str] | None = None) -> int:
     show_warnings = verbose or mode in {"--list", "--survey", "--check-only", "--test-bark", "--test-notify"} or (not quiet and (sys.stdout.isatty() or sys.stderr.isatty()))
     if mode in ("--list", "--survey"):
         return list_sites(cfg)
+    if mode == "--reset-state":
+        return reset_state(cfg, reset_filters)
     if mode == "--test-bark":
         return test_alert(cfg, bark_only=True)
     if mode == "--test-notify":

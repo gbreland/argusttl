@@ -20,7 +20,7 @@
             "Example: '/var/www/html', '/var/www/devsite', '/var/www/prodsite'"
         ],
     "search_paths": [
-        "/var/www/html"
+        "/var/www/html/"
     ],
 
         "_comment_search_depth": [

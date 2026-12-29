@@ -25,6 +25,7 @@
         "_comment_site_group": [
             "Group name for this site.",
             "Every notifier receives this value as metadata.",
+            "Sites that share this name are batched into one notification per run.",
             "Default is the site name."
         ],
     "site_group": "ExampleSite",

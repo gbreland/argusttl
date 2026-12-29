@@ -15,6 +15,13 @@ Then:
 ```
 sudo argusttl --list
 sudo argusttl --check-only
+sudo argusttl --reset-state
+```
+
+`--reset-state` clears the last notification time so the next monitor run can notify again without waiting for `reminder_seconds`. Optional names match a site, `site_group`, or URL:
+
+```
+sudo argusttl --reset-state ArgusTTL-testsites
 ```
 
 Invalid JSON sites: `invalid-json`, `invalid-global-json`, `invalid-site-schema`.

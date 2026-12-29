@@ -18,6 +18,8 @@ WARN: The command "flock" is missing which might cause the cron to spawn multipl
 
 System Setup writes `/etc/argusttl/config.json`. First install prints `Wrote /etc/argusttl/config.json`. Reinstall prints `Updated /etc/argusttl/config.json`.
 
+Site Search prompt asks for search paths, then search depth. The first path starts as `/var/www/html/` in the input. Edit it or press Enter to keep it, then add more paths. A later blank path ends the list. Blank depth uses `2`. A path that is not a directory prints `WARN: Directory does not exist` and is still stored.
+
 Bark prompt is optional. Enter keys separated by a space, tab, or comma. A blank line with no keys leaves Bark disabled and prints `No Bark keys so Bark notifier will not be active.` Keys go to `DefaultGroup`. `--rotate-key` replaces those keys.
 
 Email prompt is optional. Enter addresses separated by a space, tab, or comma. A blank list leaves the email notifier with only `doc_url` and prints `No recipients so Email notifier will not be active.` If Bark and email are both skipped, the installer prints an Incomplete Setup section: `No notification methods were defined so ArgusTTL will not work.` Then: `You must manually configure ArgusTTL or run the installer again.`

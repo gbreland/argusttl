@@ -23,11 +23,20 @@ def load_settings() -> dict:
 
 
 def payload_for(alert: dict, key: str | None, keys: list[str] | None) -> dict:
+    body = alert.get("body")
+    if not isinstance(body, str):
+        body = "" if body in (None, False) else str(body)
     payload = {
         "title": alert.get("title") or "",
-        "body": alert.get("body") or "",
         "group": alert.get("group") or "",
     }
+    md = alert.get("markdown")
+    if md in (True, 1, "1", "true", "True"):
+        payload["markdown"] = body
+    elif isinstance(md, str) and md.strip() and md.lower() not in ("false", "0"):
+        payload["markdown"] = md
+    else:
+        payload["body"] = body
     if key:
         payload["device_key"] = key
     if keys:
@@ -47,8 +56,6 @@ def payload_for(alert: dict, key: str | None, keys: list[str] | None) -> dict:
         payload["soundUrl"] = sound_url
     if alert.get("level") == "critical" and alert.get("volume") is not None:
         payload["volume"] = alert["volume"]
-    if alert.get("markdown") in (True, 1, "1", "true", "True"):
-        payload["markdown"] = True
     badge = alert.get("badge")
     if isinstance(badge, int) and badge != 0:
         payload["badge"] = badge

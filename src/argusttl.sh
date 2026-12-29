@@ -36,9 +36,10 @@ report() {
 }
 
 usage() {
-    echo "Usage: argusttl [--list | --check-only | --test-bark | --test-notify | --init DIR | --hash VALUE | --quiet | --verbose | --help]"
+    echo "Usage: argusttl [--list | --check-only | --test-bark | --test-notify | --reset-state [NAME ...] | --init DIR | --hash VALUE | --quiet | --verbose | --help]"
     echo "Without options, discover and monitor every enabled site."
     echo "--init DIR copies a commented health/argusttl.config into DIR."
+    echo "--reset-state clears last notification time so the next run can notify again."
     echo "Interactive runs show discovery warnings. Cron should use --quiet."
     echo "View logs: sudo journalctl -t argusttl -f"
 }
@@ -97,12 +98,12 @@ mode=""
 quiet=0
 for arg in "$@"; do
     case "$arg" in
-        --list|--survey|--check-only|--test-bark|--test-notify|--hash|--init) mode="$arg" ;;
+        --list|--survey|--check-only|--test-bark|--test-notify|--reset-state|--hash|--init) mode="$arg" ;;
         --quiet) quiet=1 ;;
     esac
 done
 
-if [[ -z "$mode" ]]; then
+if [[ -z "$mode" || "$mode" == "--reset-state" ]]; then
     if ! mkdir -p -- "$STATE_DIR"; then
         report "ERROR: Cannot create state directory: $STATE_DIR"
         exit 2

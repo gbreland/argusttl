@@ -74,7 +74,7 @@ if dest.exists():
         pass
 if old_hash:
     data["health_hash"] = old_hash
-if "search_paths" not in data or data.get("search_paths") == ["/var/www/html"]:
+if "search_paths" not in data or data.get("search_paths") in (["/var/www/html"], ["/var/www/html/"]):
     data["search_paths"] = [str(testsites)]
 if keys:
     for item in data.get("notifiers") or []:

@@ -2,7 +2,7 @@
 
 ArgusTTL watches website health URLs and sends notifications when a check fails.
 
-Domain: [argusttl.com](https://argusttl.com)
+Website: [www.argusttl.com](https://www.argusttl.com)
 
 A site is monitored only after it has `health/argusttl.config`. Each URL must return HTTP 200 and body `OK` within its TTL.
 

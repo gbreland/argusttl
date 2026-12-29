@@ -40,8 +40,10 @@ usage() {
 Usage: sudo bash ./install.sh [--rotate-key] [--test-bark]
 
 Install or update ArgusTTL and its once-per-minute cron job.
-The first installation prompts for optional Bark device keys and email
-recipients. A blank line skips that notifier.
+Installation prompts for search paths, search depth, optional Bark device
+keys, and email recipients. The first search path starts as /var/www/html/.
+Edit it or press Enter, then add more paths. A later blank path ends the list.
+Blank search depth uses 2. A blank line skips Bark or email.
 
   --rotate-key  Replace DefaultGroup Bark keys and ask to test.
   --test-bark   Send a Bark test notification during installation.
@@ -203,7 +205,7 @@ if existed:
     if not isinstance(current, dict):
         print(f"WARN: Invalid config in {cfg_path}: root value must be an object", file=sys.stderr)
         raise SystemExit(1)
-    for key in ("hostname", "search_paths", "health_hash", "notifiers"):
+    for key in ("hostname", "search_paths", "search_depth", "health_hash", "notifiers"):
         if key in current:
             draft[key] = current[key]
 else:
@@ -218,6 +220,65 @@ else:
 PY
 chown "root:$NAME" "$CONFIG_FILE"
 chmod 0640 "$CONFIG_FILE"
+
+prompt_search() {
+    local line p paths=() depth_line depth
+    header "Site Search Setup"
+    say "Enter directories to search for health/argusttl.config."
+    say "The first path starts as /var/www/html/. Edit it or press Enter."
+    say "When done entering paths, submit a blank line."
+    say ""
+    while true; do
+        if (( ${#paths[@]} == 0 )); then
+            read -e -i "/var/www/html/" -r -p "Search path: " line
+        else
+            read -e -r -p "Add another Search path: " line
+        fi
+        p="$(trim "$line")"
+        unset line
+        if [[ -z "$p" ]]; then
+            if (( ${#paths[@]} == 0 )); then
+                continue
+            fi
+            break
+        fi
+        if [[ "$p" != /* ]]; then
+            say "Path must be absolute. Example: /var/www/html/"
+            continue
+        fi
+        if [[ ! -d "$p" ]]; then
+            say "WARN: Directory does not exist: $p"
+        fi
+        paths+=("$p")
+    done
+    while true; do
+        read -r -p "Search depth [2]: " depth_line
+        depth_line="$(trim "$depth_line")"
+        if [[ -z "$depth_line" ]]; then
+            depth=2
+            break
+        fi
+        if [[ "$depth_line" =~ ^[0-9]+$ ]]; then
+            depth="$depth_line"
+            break
+        fi
+        say "Search depth must be an integer 0 or greater."
+    done
+    python3 - "$CONFIG_FILE" "$depth" "${paths[@]}" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+depth = int(sys.argv[2])
+paths = sys.argv[3:]
+data = json.loads(path.read_text())
+data["search_paths"] = paths
+data["search_depth"] = depth
+path.write_text(json.dumps(data, indent=4) + "\n")
+PY
+}
+
+if [[ -t 0 ]]; then
+    prompt_search
+fi
 
 blank_bark() {
     python3 - "$CONFIG_FILE" <<'PY'
@@ -245,7 +306,11 @@ prompt_keys() {
     say "When done entering Bark keys, submit a blank line."
     say ""
     while true; do
-        read -r -p "Bark device key: " line
+        if (( ${#keys[@]} == 0 )); then
+            read -r -p "Bark device key: " line
+        else
+            read -r -p "Add another Bark device key: " line
+        fi
         if [[ -z "$(trim "$line")" ]]; then
             break
         fi
@@ -355,7 +420,11 @@ if [[ -t 0 ]]; then
     say ""
     emails=()
     while true; do
-        read -r -p "Email recipients: " email_line
+        if (( ${#emails[@]} == 0 )); then
+            read -r -p "Email recipients: " email_line
+        else
+            read -r -p "Add another Email recipients: " email_line
+        fi
         if [[ -z "$(trim "$email_line")" ]]; then
             break
         fi
@@ -500,6 +569,7 @@ say ""
 say "Discover enabled websites: sudo $NAME --list"
 say "Create a site config:      $NAME --init /path/to/site"
 say "Check website health:      sudo $NAME --check-only"
+say "Clear saved site status:   sudo $NAME --reset-state"
 say "Test Bark:                 sudo $NAME --test-bark"
 say "Test all notifiers:        sudo $NAME --test-notify"
 say "View logs:                 sudo journalctl -t $NAME -f"

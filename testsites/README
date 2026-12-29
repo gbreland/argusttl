@@ -3,6 +3,8 @@
 Apache serves fixtures at `http://127.0.0.1/argusttl/testsites/`.
 `--list`, `--check-only`, and cron use the same `search_paths`. `use-test-config.sh` sets the search path to `testsites/`.
 
+All valid testsites use `site_group` `ArgusTTL-testsites`. One monitor run sends one notification for that group.
+
 Install a site global config: `sudo bash scripts/use-test-config.sh <site-name>`
 
 Then: `sudo argusttl --list` and `sudo argusttl --check-only`
@@ -22,7 +24,7 @@ Then: `sudo argusttl --list` and `sudo argusttl --check-only`
 | invalid-site-schema | WARN: urls must be a non-empty array | no |
 | missing-config | health/ exists, argusttl.config missing | no |
 | markdown-on | failing URL, bark markdown true | no |
-| custom-names | NamedSite / Retail / Checkout | no |
+| custom-names | NamedSite / Checkout, group ArgusTTL-testsites | no |
 | unknown-device-group | WARN missing Bark group | no |
 | badge-disabled | badge_mode disabled | yes |
 | badge-max-severity | badge_mode max_severity | yes |
